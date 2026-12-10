@@ -1,0 +1,12 @@
+{
+  "versionCode": 2,
+  "versionName": "1.0.1",
+  "packageName": "com.darks.study.studynote",
+  "sizeBytes": 103012,
+  "sha256": "271ba0dd8e3c7697190c80a348cd87f1cd638ef0c2ec7e3ecab2e4c836a24d37",
+  "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk",
+  "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
+  "releaseNotes": "新增书架顶栏一键直达「📘 背单词」「📖 精读台」，支持 studynote:// 深度链接 singleTask 无损返航，实现三端丝滑互联",
+  "notes": "新增书架顶栏一键直达「📘 背单词」「📖 精读台」，支持 studynote:// 深度链接 singleTask 无损返航，实现三端丝滑互联",
+  "publishedAt": "2026-12-08T12:06:49Z"
+}

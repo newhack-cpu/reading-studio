@@ -1,0 +1,12 @@
+{
+  "versionCode": 25,
+  "versionName": "3.11.0",
+  "packageName": "com.darks.study.cet6cards",
+  "notes": "彻底修复华为平板与手机 TTS 发音：真人英美音/例句自动离线缓存 + 鸿蒙多引擎兜底防卡死",
+  "releaseNotes": "彻底修复华为平板与手机 TTS 发音：真人英美音/例句自动离线缓存 + 鸿蒙多引擎兜底防卡死",
+  "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk",
+  "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
+  "sha256": "6a5619a9e688da9532d6de2693bb52576ef37e39fa6b1f35ea76be781e4c6f14",
+  "sizeBytes": 6424471,
+  "publishedAt": "2026-12-10T01:44:49Z"
+}
