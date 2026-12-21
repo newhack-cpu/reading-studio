@@ -1,12 +1,12 @@
 {
-  "versionCode": 4,
-  "versionName": "2.0.0",
+  "versionCode": 5,
+  "versionName": "2.0.1",
   "packageName": "com.darks.study.studynote",
-  "sizeBytes": 127588,
-  "sha256": "76621c5a51413a73187626d1acdef67e5797ebb78882ccc2eb40b1722b453f77",
+  "sizeBytes": 131684,
+  "sha256": "4cd18cb70d759e7b191b147f8274c43c750f1a1e1fefa9e218a463f1a7d412ae",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseNotes": "全面升级为全科考研手写本：数学一/408/英语一/政治/笔记 5科分区书架与净学时统计 + 5套A4矢量模板(408算法代码纸/方格纸/数一双栏/英一默写/3行错题本) + 阅读器末尾无损加页 + 学科交卷与视觉优先图文AI助教",
-  "notes": "全面升级为全科考研手写本：数学一/408/英语一/政治/笔记 5科分区书架与净学时统计 + 5套A4矢量模板(408算法代码纸/方格纸/数一双栏/英一默写/3行错题本) + 阅读器末尾无损加页 + 学科交卷与视觉优先图文AI助教",
-  "publishedAt": "2026-12-21T02:50:56Z"
+  "releaseNotes": "红队实测修复：云端同步差集自动清理退役六级幽灵卡并净化英语一分区 + AI助教跨学科严格隔离 + 并发落盘原子锁与今日净学时精准校准 + 书架全本/笔迹页灵活导出",
+  "notes": "红队实测修复：云端同步差集自动清理退役六级幽灵卡并净化英语一分区 + AI助教跨学科严格隔离 + 并发落盘原子锁与今日净学时精准校准 + 书架全本/笔迹页灵活导出",
+  "publishedAt": "2026-12-21T08:22:36Z"
 }
