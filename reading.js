@@ -11,25 +11,25 @@
   const DEFAULT_GH_REPO = 'newhack-cpu/study-sync';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
   const DEFAULT_APK_META = {
-    versionCode: 26,
-    versionName: '4.0.0',
-    notes: '考研重启大升级：FSRS-5 科学记忆曲线(R=0.87)破除1天死锁 + 病后60词软上限与逾期>80熔断新词 + 考研英一120熟词僻义前置 + 图文实战陪练 + 中文发音自然度优化',
+    versionCode: 27,
+    versionName: '4.0.1',
+    notes: '红队真数据热修：今日页过期六级一键直切2028考研英一（防旧云端覆写）+ 120熟词僻义全量入队前置 + 考研每日保底15新词与一键平摊历史积压（不锁0新词）',
     downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: '',
-    sizeBytes: 0,
+    sha256: '4484f6b49cb3d83efd2f4a7dd8a7f3cc378991f81001bd282e556f47e7313427',
+    sizeBytes: 6432663,
   };
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
   const DEFAULT_STUDYNOTE_META = {
-    versionCode: 4,
-    versionName: '2.0.0',
+    versionCode: 5,
+    versionName: '2.0.1',
     packageName: 'com.darks.study.studynote',
-    notes: '全面升级为全科考研手写本：数学一/408/英语一/政治/笔记 5科分区书架与净学时统计 + 5套A4矢量模板(408算法代码纸/方格纸/数一双栏/英一默写/3行错题本) + 阅读器末尾无损加页 + 学科交卷与视觉优先图文AI助教',
+    notes: '红队实测修复：云端同步差集自动清理退役六级幽灵卡并净化英语一分区 + AI助教跨学科严格隔离 + 并发落盘原子锁与今日净学时精准校准 + 书架全本/笔迹页灵活导出',
     downloadUrl: `${APK_PAGES_BASE}downloads/StudyNote-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: '',
-    sizeBytes: 0,
+    sha256: '4cd18cb70d759e7b191b147f8274c43c750f1a1e1fefa9e218a463f1a7d412ae',
+    sizeBytes: 131684,
   };
   const studyNoteMeta = Object.assign({}, DEFAULT_STUDYNOTE_META);
 
@@ -235,7 +235,7 @@
 
   const rawState = loadJson(STORAGE_KEY, {});
   const state = {
-    profile: Object.assign({ examTrack: 'cet6', examDate: '2026-12-12', updatedAt: 0 }, rawState.profile || {}),
+    profile: Object.assign({ examTrack: 'kaoyan1', examDate: '2027-12-18', updatedAt: 0 }, rawState.profile || {}),
     vocab: Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [] }, rawState.vocab || {}),
     reading: Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, rawState.reading || {}),
     listening: Object.assign({ attempts: [] }, rawState.listening || {}),
@@ -316,9 +316,9 @@
   let essayTimerRunning = false;
   let essayTimerHandle = null;
   let lcSource = 'synced_today_collected';
-  let lcMode = 'dialogue';
+  let lcMode = 'visual_sentence';
   let lcCount = 10;
-  let lcTrack = window.ReadingLiveCoach ? window.ReadingLiveCoach.defaultTrackFor(state.profile.examTrack) : 'cet6';
+  let lcTrack = window.ReadingLiveCoach ? window.ReadingLiveCoach.defaultTrackFor(state.profile.examTrack) : 'kaoyan1';
   let lcSeed = 0;
   let lcExcluded = [];
   let lcLastResult = null;
@@ -674,10 +674,11 @@
       const activeListening = collectListeningMistakeEntries().filter(x => !x.mastered).length;
       mBadge.textContent = String(activeReading + activeListening);
     }
-    const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.cet6;
+    const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.kaoyan1;
     const dl = SyncModel.daysUntil(state.profile.examDate);
+    const dlLabel = dl == null ? '' : (dl > 0 ? ` · 距考 ${dl} 天` : (dl === 0 ? ' · 今日开考' : ` · 已过考期 (${state.profile.examDate || '历史'})`));
     const offlineHint = location.protocol === 'file:' ? '离网单文件模式' : '在线 / PWA 缓存';
-    document.getElementById('top-sub').textContent = `${track.label}${dl != null ? ` · 距考 ${dl} 天` : ''} · 题库 ${allPassages().length} 篇 · ${offlineHint}`;
+    document.getElementById('top-sub').textContent = `${track.label}${dlLabel} · 题库 ${allPassages().length} 篇 · ${offlineHint}`;
   }
 
   // ---- UTF-8 safe Base64 for GitHub Contents API ----
@@ -1683,7 +1684,7 @@
     const tierCounts = { ALL: passages.length, L1: 0, L2: 0, L3: 0, L4: 0 };
     for (const p of passages) if (tierCounts[p.difficulty] !== undefined) tierCounts[p.difficulty]++;
     const doneCount = new Set(state.reading.attempts.map(a => a.passageId)).size;
-    const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.cet6;
+    const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.kaoyan1;
 
     return `<div class="scroll-view">
       <section class="lib-hero">
@@ -2271,7 +2272,7 @@
             <button type="button" class="${mistakeSource === 'READING' ? 'on' : ''}" data-m-source="READING">📖 阅读 (${readAll.length})</button>
             <button type="button" class="${mistakeSource === 'LISTENING' ? 'on' : ''}" data-m-source="LISTENING">🎧 六级听力 (${listenAll.length})</button>
           </div>
-          <button type="button" class="solid-sm" id="btn-mistakes-live-coach">🎙️ Gemini Live 生词陪练</button>
+          <button type="button" class="solid-sm" id="btn-mistakes-live-coach">📝 考研图文实战陪练</button>
           <button type="button" class="ghost-sm" data-view-jump="analytics">查看错因统计报告</button>
         </div>
       </section>
@@ -2360,7 +2361,7 @@
           <p>待同步入手机 <strong>${pendingCnt}</strong> 条 · 手机已入队 <strong>${syncedCnt}</strong> 条 · ★ 写作语料 <strong>${writingCnt}</strong> 条。这里删改后点右上角「GitHub 同步」即可同步到 OPPO 手机。</p>
         </div>
         <div class="btn-row" style="margin:0">
-          <button type="button" class="solid-sm" id="btn-vocab-live-coach">🎙️ Gemini Live 生词陪练</button>
+          <button type="button" class="solid-sm" id="btn-vocab-live-coach">📝 考研图文实战陪练</button>
           <button type="button" class="ghost-sm" id="btn-vocab-add">+ 手动添加生词 / 短句</button>
           <button type="button" class="ghost-sm" id="btn-vocab-copy-csv">复制全部（可直贴手机导入）</button>
           ${syncedCnt ? '<button type="button" class="ghost-sm" id="btn-vocab-clear-synced">清理已入队项</button>' : ''}
@@ -2410,7 +2411,7 @@
     const sum = SyncModel.readingSummary(scopedReadingAttempts(), state.vocab.cards, state.vocab.collectedQueue);
     const listenSum = computeListeningSummary(scopedListeningAttempts());
     const activeListenMistakes = collectListeningMistakeEntries().filter(x => !x.mastered).length;
-    const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.cet6;
+    const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.kaoyan1;
     const dl = SyncModel.daysUntil(state.profile.examDate);
     const phoneCards = Object.values(state.vocab.cards || {});
     const phoneLearned = phoneCards.filter(c => c.grade != null).length;
@@ -2460,10 +2461,14 @@
         <div class="bar-track"><div class="bar-fill red" style="width:${pct}%"></div></div></div>`;
     }).join('') : '<p style="font-size:13.5px;color:var(--muted)">听力交卷后在错题/拿不准题上点选 5 类听觉错因（如连读吞音、同义替换、原词陷阱），这里会自动排序。</p>';
 
+    const anaDlText = dl == null ? '' : (dl > 0 ? `距 ${esc(track.label)} 约 ${dl} 天` : (dl === 0 ? `${esc(track.label)} 今日开考` : `${esc(track.label)} 已过考期（${esc(state.profile.examDate)}）`));
+    const showKaoyanSwitch = state.profile.examTrack === 'cet6' || (dl != null && dl < 0);
+
     return `<div class="scroll-view">
       <div class="ana-grid">
         <section class="ana-card hero">
-          <h3>备考档位与核心仪表盘 <small>${dl != null ? `距 ${esc(track.label)} 约 ${dl} 天` : ''}</small></h3>
+          <h3>备考档位与核心仪表盘 <small>${anaDlText}</small></h3>
+          ${showKaoyanSwitch ? `<div class="lc-brief-banner" id="ana-kaoyan-switch-banner" style="margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px"><span>🎯 六级已结束，建议切入 <strong>2028 考研英语一（2027-12-18）</strong>主线</span><button type="button" class="solid-sm" id="btn-ana-switch-kaoyan1">一键切考研英一</button></div>` : ''}
           <div class="form-grid" style="grid-template-columns:1fr 1fr;margin-bottom:14px">
             <div class="field-row">
               <label for="ana-track">分析目标档位（随时可切）</label>
@@ -2545,13 +2550,13 @@
 
           <section class="ana-card hero apk-ana-card studynote-ana-card" id="ana-studynote-card">
             <div class="apk-ana-info">
-              <h3>✍️ StudyNote PDF 手写做题本 <span class="apk-ver-pill amber-pill" id="ana-studynote-badge">${esc(snBadge)}</span></h3>
+              <h3>✍️ StudyNote 全科考研本 <span class="apk-ver-pill amber-pill" id="ana-studynote-badge">${esc(snBadge)}</span></h3>
               <p class="apk-ana-notes" id="ana-studynote-notes">${esc(snNotes)}</p>
               <p class="apk-ana-hint" id="ana-studynote-hint">${esc(snHint)}</p>
             </div>
             <div class="apk-ana-actions">
               <button type="button" class="ghost-sm" id="btn-ana-open-studynote">✍️ 打开 StudyNote</button>
-              <a class="apk-dl-btn primary studynote-primary" id="btn-ana-studynote-dl" href="${esc(snHref)}" download="${esc(snFile)}" rel="noopener">✍️ 下载 StudyNote v${esc(snVer)}（华为平板电容笔 PDF 手写做题本 · GitHub 双向收发）</a>
+              <a class="apk-dl-btn primary studynote-primary" id="btn-ana-studynote-dl" href="${esc(snHref)}" download="${esc(snFile)}" rel="noopener">✍️ 下载 StudyNote v${esc(snVer)}（全科考研手写本 · 5科分区 + 5套矢量模板 + 末尾加页）</a>
             </div>
           </section>
         </div>`;
@@ -2605,7 +2610,7 @@
             阅读与听力中收藏的生词里：手机端未背过 <strong>${sum.vocabBridge.collectedUnseen}</strong> 个 · 背过但曾忘过 <strong>${sum.vocabBridge.collectedLapsed}</strong> 个 · 手机已学 <strong>${sum.vocabBridge.collectedAlreadyLearned}</strong> 个。
           </p>
           <div class="btn-row" style="margin-top:12px">
-            <button type="button" class="solid-sm" id="btn-ana-live-coach">🎙️ Gemini Live 生词陪练</button>
+            <button type="button" class="solid-sm" id="btn-ana-live-coach">📝 考研图文实战陪练</button>
             <button type="button" class="ghost-sm" data-view-jump="vocab">去管理生词队列 (${sum.vocabBridge.collectedTotal})</button>
           </div>
         </section>
@@ -2627,7 +2632,7 @@
   }
 
   function buildDiagnosticPayload() {
-    const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.cet6;
+    const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.kaoyan1;
     const sum = SyncModel.readingSummary(scopedReadingAttempts(), state.vocab.cards, state.vocab.collectedQueue);
     const listenSum = computeListeningSummary(scopedListeningAttempts());
     const phoneCards = Object.values(state.vocab.cards || {});
@@ -3184,6 +3189,14 @@
       </button>`
     ).join('');
 
+    const spokenCards = (lc.SPOKEN_MODES || []).map(m =>
+      `<button type="button" class="lc-mode-card ${m.id === lcMode ? 'active' : ''}" data-lc-mode="${esc(m.id)}">
+        <div class="lc-mode-top"><span>${esc(m.label)}</span><span class="lc-mode-dur">${esc(m.duration)}</span></div>
+        <div class="lc-mode-desc">${esc(m.desc)}</div>
+      </button>`
+    ).join('');
+    const isSpokenSelected = (lc.SPOKEN_MODES || []).some(m => m.id === lcMode);
+
     const countChips = lc.COUNTS.map(n =>
       `<button type="button" class="ghost-sm ${n === lcCount ? 'active' : ''}" data-lc-count="${n}">${n} 词${n === 10 ? ' · 推荐' : ''}</button>`
     ).join('');
@@ -3207,8 +3220,9 @@
       </section>
 
       <section class="lc-sec">
-        <div class="lc-sec-head"><strong>② 选择语音陪练模式</strong><span>自动适配 Gemini Live 简短语音节奏</span></div>
+        <div class="lc-sec-head"><strong>② 选择图文实战模式（视觉优先）</strong><span>文字清晰互动，不做无字幕纯听盲聊</span></div>
         <div class="lc-mode-grid">${modeCards}</div>
+        ${spokenCards ? `<details class="lc-preview" style="margin-top:6px" ${isSpokenSelected ? 'open' : ''}><summary>🎙️ 可选：语音 / 磨耳模式（仅作辅助）</summary><div class="lc-mode-grid" style="margin-top:8px">${spokenCards}</div></details>` : ''}
       </section>
 
       <section class="lc-ctl-bar">
@@ -3235,7 +3249,7 @@
       </section>
 
       <details class="lc-preview" id="lc-preview-box" ${lcPreviewOpen ? 'open' : ''}>
-        <summary>📄 预览完整 Gemini Live 陪练口令（${prompt.length} 字）</summary>
+        <summary>📄 预览完整图文实战陪练口令（${prompt.length} 字）</summary>
         <pre class="lc-prompt-pre">${esc(prompt)}</pre>
       </details>`;
 
@@ -3246,7 +3260,7 @@
   function openLiveCoachModal(sourceOverride) {
     const lc = window.ReadingLiveCoach;
     if (!liveCoachModal || !lc) {
-      toast('Gemini Live 陪练模块未加载');
+      toast('图文实战陪练模块未加载');
       return;
     }
     if (sourceOverride && lc.SOURCES.some(s => s.id === sourceOverride)) {
@@ -4040,6 +4054,17 @@
       if (btn.dataset.anaScope) {
         analyticsScope = btn.dataset.anaScope;
         renderKeepScroll();
+        return;
+      }
+      if (btn.id === 'btn-ana-switch-kaoyan1') {
+        state.profile.examTrack = 'kaoyan1';
+        state.profile.examDate = '2027-12-18';
+        state.profile.updatedAt = Date.now();
+        filterTier = preferredTierForTrack('kaoyan1');
+        saveState();
+        markDirty('switch-kaoyan1');
+        toast('已切入 2028 考研英语一主线（2027-12-18）');
+        render();
         return;
       }
       if (btn.id === 'btn-ana-return-vocab') { returnToVocabApp(); return; }
