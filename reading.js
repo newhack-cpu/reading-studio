@@ -22,10 +22,10 @@
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
   const DEFAULT_STUDYNOTE_META = {
-    versionCode: 3,
-    versionName: '1.0.2',
+    versionCode: 4,
+    versionName: '2.0.0',
     packageName: 'com.darks.study.studynote',
-    notes: '大文件 PDF 可取消实时进度下载与残片清理 + 支持一次批量导入多份本机 PDF + 云端同步自动置顶高亮「✅ AI已批改」反馈',
+    notes: '全面升级为全科考研手写本：数学一/408/英语一/政治/笔记 5科分区书架与净学时统计 + 5套A4矢量模板(408算法代码纸/方格纸/数一双栏/英一默写/3行错题本) + 阅读器末尾无损加页 + 学科交卷与视觉优先图文AI助教',
     downloadUrl: `${APK_PAGES_BASE}downloads/StudyNote-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
     sha256: '',
@@ -111,7 +111,7 @@
     const snNotes = String(studyNoteMeta.notes || DEFAULT_STUDYNOTE_META.notes).trim();
     const snSize = formatApkSize(studyNoteMeta.sizeBytes);
     const snBadge = snSize ? `v${snVer} · ${snSize}` : `v${snVer}`;
-    const snBtnLabel = `✍️ 下载 StudyNote v${snVer}（华为平板电容笔 PDF 手写做题本 · GitHub 双向收发）`;
+    const snBtnLabel = `✍️ 下载 StudyNote v${snVer}（全科考研手写本 · 5科分区 + 5套矢量模板 + 末尾加页）`;
 
     const phoneSnBtn = document.getElementById('btn-phone-studynote-dl');
     if (phoneSnBtn) {
