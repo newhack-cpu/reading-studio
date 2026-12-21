@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tablet-reading-pwa-v18';
+const CACHE_NAME = 'tablet-reading-pwa-v19';
 const CORE_ASSETS = [
   './',
   './index.html',
