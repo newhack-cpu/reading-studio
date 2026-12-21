@@ -11,9 +11,9 @@
   const DEFAULT_GH_REPO = 'newhack-cpu/study-sync';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
   const DEFAULT_APK_META = {
-    versionCode: 25,
-    versionName: '3.11.0',
-    notes: '彻底修复华为平板与手机 TTS 发音：真人英美音/例句自动离线缓存 + 鸿蒙多引擎兜底防卡死',
+    versionCode: 26,
+    versionName: '4.0.0',
+    notes: '考研重启大升级：FSRS-5 科学记忆曲线(R=0.87)破除1天死锁 + 病后60词软上限与逾期>80熔断新词 + 考研英一120熟词僻义前置 + 图文实战陪练 + 中文发音自然度优化',
     downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
     sha256: '',
@@ -22,10 +22,10 @@
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
   const DEFAULT_STUDYNOTE_META = {
-    versionCode: 2,
-    versionName: '1.0.1',
+    versionCode: 3,
+    versionName: '1.0.2',
     packageName: 'com.darks.study.studynote',
-    notes: '新增书架一键直达「背单词 / 精读台」与深度链接无缝返航（三端互联）',
+    notes: '大文件 PDF 可取消实时进度下载与残片清理 + 支持一次批量导入多份本机 PDF + 云端同步自动置顶高亮「✅ AI已批改」反馈',
     downloadUrl: `${APK_PAGES_BASE}downloads/StudyNote-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
     sha256: '',
@@ -937,7 +937,7 @@
       urls.push(`https://fanyi.baidu.com/gettts?lan=${isUk ? 'uk' : 'en'}&text=${enc}&spd=3&source=web`);
     } else {
       const lan = isChinese ? 'zh' : (isUk ? 'uk' : 'en');
-      const spd = isChinese ? 5 : 3;
+      const spd = isChinese ? 4 : 3;
       urls.push(`https://fanyi.baidu.com/gettts?lan=${lan}&text=${enc}&spd=${spd}&source=web`);
     }
     return { clean, isChinese, isUk, targetLang, urls };
