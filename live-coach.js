@@ -32,44 +32,71 @@ const ReadingLiveCoach = (() => {
     },
   ];
 
+  // Visual-first text coaching modes (default — built for visual-dominant readers).
   const MODES = [
+    {
+      id: 'visual_sentence',
+      icon: '📝',
+      label: '📝 语境造句与精批',
+      duration: '10 分钟',
+      desc: '图文文字互动：AI 出考研观点/微场景，你打字造句用词，逐句批搭配、语法与高分改写',
+    },
+    {
+      id: 'visual_polysemy',
+      icon: '🔍',
+      label: '🔍 熟词僻义图文辨析',
+      duration: '10 分钟',
+      desc: '贴出外刊/考研真题风格英文原句，看句判断真实考义与作者态度，逐词拆解近义陷阱',
+    },
+    {
+      id: 'visual_translate',
+      icon: '✍️',
+      label: '✍️ 考研翻译改写实战',
+      duration: '10 分钟',
+      desc: '中译英与长难句改写实战，强制融入本轮目标词，按考研英语一踩分点逐项点评',
+    },
+  ];
+
+  // Optional secondary spoken/audio modes (tucked away, never pushed as default).
+  const SPOKEN_MODES = [
     {
       id: 'dialogue',
       icon: '🗣️',
-      label: '🗣️ 用词通关对话',
+      label: '🗣️ 用词通关语音对话',
       duration: '10 分钟',
-      desc: '围绕真题高频话题自然对话，每轮引导用上 1 词，用对消词、用混立刻纠偏',
+      desc: '可选纯语音：围绕高频话题开口用词（仅作辅助）',
     },
     {
       id: 'polysemy_qa',
       icon: '🎧',
-      label: '🎧 熟词僻义快问快答',
+      label: '🎧 熟词僻义盲听快答',
       duration: '10 分钟',
-      desc: '听外刊风格短句盲辨语境考义与感情色彩，专治考研/六级熟词僻义陷阱',
+      desc: '可选纯语音：盲听英文短句答语境考义与感情色彩',
     },
     {
       id: 'bedtime_story',
       icon: '🌙',
       label: '🌙 睡前微故事磨耳朵',
       duration: '5 分钟',
-      desc: '用这批词串成 2 分钟轻松英文微故事慢速朗读，零压力磨耳朵',
+      desc: '可选纯语音：用这批词串成 2 分钟轻松慢速英文微故事',
     },
   ];
+  const ALL_MODES = MODES.concat(SPOKEN_MODES);
 
   const COUNTS = [8, 10, 15];
 
   const TRACKS = {
-    cet6: {
-      id: 'cet6',
-      label: '六级冲刺',
-      examName: '大学英语六级（CET-6）',
-      topicHint: '校园科研、人工智能与效率、环保与可持续发展、职场与社会热点',
-    },
     kaoyan1: {
       id: 'kaoyan1',
       label: '考研英一',
       examName: '考研英语一',
       topicHint: 'Economist / Guardian 外刊议题、科技伦理、政策博弈、商业治理与文化批评',
+    },
+    cet6: {
+      id: 'cet6',
+      label: '六级参考',
+      examName: '大学英语六级（CET-6）',
+      topicHint: '校园科研、人工智能与效率、环保与可持续发展、职场与社会热点',
     },
   };
 
@@ -89,12 +116,14 @@ const ReadingLiveCoach = (() => {
     const y = d.getUTCFullYear();
     const m = String(d.getUTCMonth() + 1).padStart(2, '0');
     const day = String(d.getUTCDate()).padStart(2, '0');
-    const startMs = Math.floor((now + offset) / 86_400_000) * 86_400_000 - offset;
-    return { dayStr: `${y}-${m}-${day}`, startMs };
+    const epochDay = Math.floor((now + offset) / 86_400_000);
+    const studyEpochDay = Math.floor((now + offset - 4 * 3_600_000) / 86_400_000);
+    const startMs = epochDay * 86_400_000 - offset;
+    return { dayStr: `${y}-${m}-${day}`, epochDay, studyEpochDay, startMs };
   }
 
   function defaultTrackFor(examTrack) {
-    return (examTrack === 'kaoyan1' || examTrack === 'kaoyan2') ? 'kaoyan1' : 'cet6';
+    return examTrack === 'cet6' ? 'cet6' : 'kaoyan1';
   }
 
   function normalizeExamBrief(raw) {
@@ -312,23 +341,32 @@ const ReadingLiveCoach = (() => {
       if (k) queueById.set(`w:${k}`, q);
     }
 
-    const { dayStr, startMs } = beijingDayInfo(now);
+    const { dayStr, epochDay, studyEpochDay, startMs } = beijingDayInfo(now);
     const cardsObj = (vocab.cards && typeof vocab.cards === 'object') ? vocab.cards : {};
     const eventsArr = Array.isArray(vocab.events) ? vocab.events : [];
 
     // 1) Today's synced events (prioritize wrong/hard events first, then other today events)
+    // Mobile sync schema: { id: "<eventUUID>", day: 20807 (epochDay), w: "w:posture" | "10", t: <ms>, g: 1..4 }
     const todayWrongWords = [];
     const todayOtherWords = [];
     const recentErrorWords = [];
     for (let i = eventsArr.length - 1; i >= 0; i--) {
       const ev = eventsArr[i];
       if (!ev || typeof ev !== 'object') continue;
-      const wId = ev.id || ev.wid || (ev.w ? `w:${normWord(ev.w)}` : '');
-      const wText = ev.w || ev.word || resolveCardWordText(wId, cardsObj[wId], deckLookups, personalById, queueById);
+      const rawW = String(ev.w ?? ev.wid ?? ev.cardId ?? '').trim();
+      const rawWordField = typeof ev.word === 'string' ? ev.word.trim() : '';
+      const directWord = (rawWordField && !rawWordField.startsWith('w:') && !/^\d+$/.test(rawWordField)) ? rawWordField : '';
+      const wId = rawW || (directWord ? `w:${normWord(directWord)}` : '');
+      const card = (wId && cardsObj[wId])
+        || (wId && !wId.startsWith('w:') && cardsObj[`w:${normWord(wId)}`])
+        || (directWord && cardsObj[`w:${normWord(directWord)}`])
+        || null;
+      const wText = directWord || resolveCardWordText(wId, card, deckLookups, personalById, queueById);
       if (!wText) continue;
-      const isToday = (ev.day != null && String(ev.day) === dayStr) || (Number(ev.t || 0) >= startMs);
+      const evDayNum = Number(ev.day);
+      const isToday = (ev.day != null && (String(ev.day) === dayStr || evDayNum === epochDay || evDayNum === studyEpochDay))
+        || (Number(ev.t || 0) >= startMs);
       const isWrongOrHard = Boolean(ev.u) || (ev.g != null && Number(ev.g) <= 2) || ev.k === 'relearn';
-      const card = cardsObj[wId] || cardsObj[`w:${normWord(wText)}`];
       if (isToday) {
         if (isWrongOrHard) todayWrongWords.push({ word: wText, lapses: card?.lapses || 1, tag: '今日错词/难词' });
         else todayOtherWords.push({ word: wText, lapses: card?.lapses || 0, tag: '跨端今日词' });
@@ -495,10 +533,11 @@ const ReadingLiveCoach = (() => {
 
   function buildPrompt(options = {}) {
     const words = Array.isArray(options.words) ? options.words : [];
-    const mode = MODES.find(m => m.id === options.modeId) || MODES[0];
-    const track = TRACKS[options.trackId] || TRACKS.cet6;
+    const mode = ALL_MODES.find(m => m.id === options.modeId) || MODES[0];
+    const track = TRACKS[options.trackId] || TRACKS.kaoyan1;
     const sourceObj = SOURCES.find(s => s.id === options.sourceId) || SOURCES[0];
     const examBrief = options.sourceId === 'exam_brief' ? normalizeExamBrief(options.examBrief) : null;
+    const isSpoken = SPOKEN_MODES.some(m => m.id === mode.id);
 
     const listLines = words.map((item, idx) => {
       const anchor = item.anchor ? ` — ${item.anchor}` : '';
@@ -507,7 +546,9 @@ const ReadingLiveCoach = (() => {
 
     const briefBlock = [];
     if (examBrief) {
-      briefBlock.push('【本次真题批改弱点包（请围绕以下真实失分点展开语音复盘）】');
+      briefBlock.push(isSpoken
+        ? '【本次真题批改弱点包（请围绕以下真实失分点展开语音复盘）】'
+        : '【本次真题批改弱点包（请围绕以下真实失分点展开图文精批）】');
       if (examBrief.paperTitle) briefBlock.push(`- 试卷：${examBrief.paperTitle}`);
       if (examBrief.summary) briefBlock.push(`- 失分摘要：${examBrief.summary}`);
       if (examBrief.debateTopic) briefBlock.push(`- 核心讨论话题：${examBrief.debateTopic}`);
@@ -519,17 +560,49 @@ const ReadingLiveCoach = (() => {
     }
 
     const header = [
-      `请你现在担任我的 ${track.examName} Gemini Live 语音陪练教练（接下来我会点 Live 语音图标与你全程语音对话）。`,
+      isSpoken
+        ? `请你现在担任我的 ${track.examName} 语音陪练教练（接下来我会用语音模式与你对话）。`
+        : `请你现在担任我的 ${track.examName} 图文实战教练（我是视觉阅读型考生，请全程用清晰文字排版互动，不要要求纯语音盲听）。`,
       `本次训练模式：${mode.label}（建议 ${mode.duration}）｜词源：${sourceObj.shortLabel}｜共 ${words.length} 词`,
       '',
       ...briefBlock,
-      '【本轮目标词清单（附中文考义锚点，供你精准纠偏，朗读提问时不要提前剧透中文）】',
+      isSpoken
+        ? '【本轮目标词清单（附中文考义锚点，供你精准纠偏，朗读提问时不要提前剧透中文）】'
+        : '【本轮目标词清单（附中文考义锚点，供你出题与精准纠偏，出题时先别直接把答案泄出来）】',
       listLines || '（请先等待我补充词表）',
       '',
     ];
 
     let rules = [];
-    if (mode.id === 'polysemy_qa') {
+    if (mode.id === 'visual_sentence') {
+      rules = [
+        '【图文实战规则｜语境造句与精批】',
+        `1. 每次只推进 1–2 个目标词：围绕 ${track.topicHint} 给我 1 个具体中文微观点/写作场景，让我打字造 1 句地道英文句子并用上指定目标词。`,
+        '2. 我提交后，按「① 是否精准命中词义/搭配 → ② 语法与中式表达纠偏 → ③ 1 句考研英语一高分升级改写」三行精批，每轮控制在 120 字内，不写冗长讲义。',
+        '3. 通过的词自动划掉并标注进度（如“已完成 2/' + words.length + ' 词”）；用混的词立刻让我换场景重造 1 句直到稳过。',
+        '4. 全部通关后，输出 1 张「本轮必背搭配 + 高频纠偏」极简复盘表。',
+        '',
+        '收到后请直接抛出第 1 题（微场景 + 指定的 1 个目标词），我立刻打字作答！',
+      ];
+    } else if (mode.id === 'visual_polysemy') {
+      rules = [
+        '【图文实战规则｜熟词僻义图文辨析】',
+        `1. 每次只考 1 个词：围绕 ${track.topicHint} 写出 1 句外刊/考研英语一难度的英文原句（加粗目标词），不给中文提示，让我打字写出该词在句中的准确考义与作者态度（正/负/中性）。`,
+        '2. 我回答后，用 3 行以内点评：给出精准译法，点破与常见义或近义词（如 posture vs opinion / compromise 妥协 vs 危及）的考场陷阱，再立刻出下一题。',
+        '3. 每完成 3 词报一次进度；答错的词在本轮末尾再换一句新语境复测 1 次。',
+        '',
+        '收到后请直接贴出第 1 句外刊例句（加粗目标词），我立刻作答！',
+      ];
+    } else if (mode.id === 'visual_translate') {
+      rules = [
+        '【图文实战规则｜考研翻译改写实战】',
+        `1. 每次用 1–2 个目标词出一道微实战题（中译英短句，或给 1 句平庸英文让我用指定目标词做考研高分改写），话题贴近 ${track.topicHint}。`,
+        '2. 我作答后，按考研英语一踩分点逐项批改：标出主干结构、固定搭配与逻辑衔接加分点，给 1 句可直接背诵的满分参考句。',
+        '3. 全程文字清晰分点、节奏紧凑，每完成 3 词报进度；全部结束后汇总本轮最值得背诵的 3 句升级模板。',
+        '',
+        '收到后请直接给出第 1 道微翻译/改写题！',
+      ];
+    } else if (mode.id === 'polysemy_qa') {
       rules = [
         '【语音陪练规则｜熟词僻义快问快答】',
         `1. 每次只考 1 个词：围绕 ${track.topicHint} 现造 1 句简短地道的外刊/真题风格英文例句并清晰朗读，不要提前说中文，让我纯靠耳朵说出该词在这句话里的真实考义与感情色彩。`,
@@ -568,6 +641,8 @@ const ReadingLiveCoach = (() => {
     GEMINI_WEB_URL,
     SOURCES,
     MODES,
+    SPOKEN_MODES,
+    ALL_MODES,
     COUNTS,
     TRACKS,
     normWord,
