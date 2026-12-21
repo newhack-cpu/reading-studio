@@ -1,12 +1,12 @@
 {
-  "versionCode": 25,
-  "versionName": "3.11.0",
+  "versionCode": 26,
+  "versionName": "4.0.0",
   "packageName": "com.darks.study.cet6cards",
-  "notes": "彻底修复华为平板与手机 TTS 发音：真人英美音/例句自动离线缓存 + 鸿蒙多引擎兜底防卡死",
-  "releaseNotes": "彻底修复华为平板与手机 TTS 发音：真人英美音/例句自动离线缓存 + 鸿蒙多引擎兜底防卡死",
+  "notes": "考研重启大升级：FSRS-5 科学记忆曲线(R=0.87)破除1天死锁 + 病后60词软上限与逾期>80熔断新词 + 考研英一120熟词僻义前置 + 图文实战陪练 + 中文发音自然度优化",
+  "releaseNotes": "考研重启大升级：FSRS-5 科学记忆曲线(R=0.87)破除1天死锁 + 病后60词软上限与逾期>80熔断新词 + 考研英一120熟词僻义前置 + 图文实战陪练 + 中文发音自然度优化",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "sha256": "6a5619a9e688da9532d6de2693bb52576ef37e39fa6b1f35ea76be781e4c6f14",
-  "sizeBytes": 6424471,
-  "publishedAt": "2026-12-10T01:44:49Z"
+  "sha256": "fa1fb785de6551cf38d92bd5c376372e327a1de58e852d833c1f2220d2d29857",
+  "sizeBytes": 6432663,
+  "publishedAt": "2026-12-21T01:25:14Z"
 }
