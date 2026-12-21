@@ -1,12 +1,12 @@
 {
-  "versionCode": 26,
-  "versionName": "4.0.0",
+  "versionCode": 27,
+  "versionName": "4.0.1",
   "packageName": "com.darks.study.cet6cards",
-  "notes": "考研重启大升级：FSRS-5 科学记忆曲线(R=0.87)破除1天死锁 + 病后60词软上限与逾期>80熔断新词 + 考研英一120熟词僻义前置 + 图文实战陪练 + 中文发音自然度优化",
-  "releaseNotes": "考研重启大升级：FSRS-5 科学记忆曲线(R=0.87)破除1天死锁 + 病后60词软上限与逾期>80熔断新词 + 考研英一120熟词僻义前置 + 图文实战陪练 + 中文发音自然度优化",
+  "notes": "红队真数据热修：今日页过期六级一键直切2028考研英一（防旧云端覆写）+ 120熟词僻义全量入队前置 + 考研每日保底15新词与一键平摊历史积压（不锁0新词）",
+  "releaseNotes": "红队真数据热修：今日页过期六级一键直切2028考研英一（防旧云端覆写）+ 120熟词僻义全量入队前置 + 考研每日保底15新词与一键平摊历史积压（不锁0新词）",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "sha256": "fa1fb785de6551cf38d92bd5c376372e327a1de58e852d833c1f2220d2d29857",
+  "sha256": "4484f6b49cb3d83efd2f4a7dd8a7f3cc378991f81001bd282e556f47e7313427",
   "sizeBytes": 6432663,
-  "publishedAt": "2026-12-21T01:25:14Z"
+  "publishedAt": "2026-12-21T08:22:36Z"
 }
