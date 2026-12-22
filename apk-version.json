@@ -1,12 +1,12 @@
 {
-  "versionCode": 27,
-  "versionName": "4.0.1",
+  "versionCode": 28,
+  "versionName": "4.1.0",
   "packageName": "com.darks.study.cet6cards",
-  "notes": "红队真数据热修：今日页过期六级一键直切2028考研英一（防旧云端覆写）+ 120熟词僻义全量入队前置 + 考研每日保底15新词与一键平摊历史积压（不锁0新词）",
-  "releaseNotes": "红队真数据热修：今日页过期六级一键直切2028考研英一（防旧云端覆写）+ 120熟词僻义全量入队前置 + 考研每日保底15新词与一键平摊历史积压（不锁0新词）",
+  "notes": "考研英一五大升级：66组近义词微妙辨析 + 271词一词多义多选专练 + 全选项英文词源透视与一键加词 + 出词自动朗读与静音开关 + 141组固定搭配与48句考纲作文短句遮词回想",
+  "releaseNotes": "考研英一五大升级：66组近义词微妙辨析 + 271词一词多义多选专练 + 全选项英文词源透视与一键加词 + 出词自动朗读与静音开关 + 141组固定搭配与48句考纲作文短句遮词回想",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "sha256": "4484f6b49cb3d83efd2f4a7dd8a7f3cc378991f81001bd282e556f47e7313427",
-  "sizeBytes": 6432663,
-  "publishedAt": "2026-12-21T08:22:36Z"
+  "sha256": "1b8190eb6df028b995a53bf43bb57ddcbe0648fb959225456c07c69e68b96944",
+  "sizeBytes": 6531107,
+  "publishedAt": "2026-12-22T16:05:00Z"
 }

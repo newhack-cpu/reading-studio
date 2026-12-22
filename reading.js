@@ -11,13 +11,13 @@
   const DEFAULT_GH_REPO = 'newhack-cpu/study-sync';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
   const DEFAULT_APK_META = {
-    versionCode: 27,
-    versionName: '4.0.1',
-    notes: '红队真数据热修：今日页过期六级一键直切2028考研英一（防旧云端覆写）+ 120熟词僻义全量入队前置 + 考研每日保底15新词与一键平摊历史积压（不锁0新词）',
+    versionCode: 28,
+    versionName: '4.1.0',
+    notes: '考研英一五大升级：66组近义词微妙辨析 + 271词一词多义多选专练 + 全选项英文词源透视与一键加词 + 出词自动朗读与静音开关 + 141组固定搭配与48句考纲作文短句遮词回想',
     downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: '4484f6b49cb3d83efd2f4a7dd8a7f3cc378991f81001bd282e556f47e7313427',
-    sizeBytes: 6432663,
+    sha256: '1b8190eb6df028b995a53bf43bb57ddcbe0648fb959225456c07c69e68b96944',
+    sizeBytes: 6531107,
   };
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
