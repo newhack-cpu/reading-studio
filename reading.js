@@ -11,13 +11,13 @@
   const DEFAULT_GH_REPO = 'newhack-cpu/study-sync';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
   const DEFAULT_APK_META = {
-    versionCode: 28,
-    versionName: '4.1.0',
-    notes: '考研英一五大升级：66组近义词微妙辨析 + 271词一词多义多选专练 + 全选项英文词源透视与一键加词 + 出词自动朗读与静音开关 + 141组固定搭配与48句考纲作文短句遮词回想',
+    versionCode: 29,
+    versionName: '4.1.1',
+    notes: 'v4.1.1：2023–2027 考研英一新纲热词补齐，无损新增 190 词 + 独立新纲热词书 151 词 + EPUB 5500 100% 覆盖 + 72 组近义辨析 / 155 条固定搭配，历史 FSRS 零丢失',
     downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: '1b8190eb6df028b995a53bf43bb57ddcbe0648fb959225456c07c69e68b96944',
-    sizeBytes: 6531107,
+    sha256: 'ef293e468e9a6dab6b32ed7330c5fdb3c7b415cd20d14be86b306abd82a3fbf9',
+    sizeBytes: 6563950,
   };
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
@@ -189,6 +189,7 @@
     if (bar) bar.hidden = false;
   }
   if ('serviceWorker' in navigator && /^https?:$/i.test(location.protocol)) {
+    let hadSwController = Boolean(navigator.serviceWorker.controller);
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').then(reg => {
         if (reg.waiting && navigator.serviceWorker.controller) {
@@ -206,7 +207,8 @@
       }).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (swRefreshing) location.reload();
-        else showSwUpdateBar(null);
+        else if (hadSwController) showSwUpdateBar(null);
+        hadSwController = true;
       });
     });
   }
@@ -297,6 +299,11 @@
   let highlightMode = false;
   let showTranslations = false;
   let showStudyPack = false;
+  let showIntensiveMode = false;
+  let intensiveView = 'all'; // all | fold | key | blind
+  const intensiveOpenParas = {}; // { [passageId]: Set<number> }
+  const intensiveRevealedSents = {}; // { [passageId]: Set<string> }
+  let activeEvidenceSid = null;
   let showReadingGuide = true;
   let examLockLookup = localStorage.getItem('reading-exam-lock-v1') === '1';
   let fontSize = 18;
@@ -370,6 +377,16 @@
 
   function passageById(id) {
     return allPassages().find(p => p.id === id);
+  }
+
+  function intensiveFor(passageId) {
+    return window.kaoyanIntensive2012_2015?.passages?.[passageId] || null;
+  }
+
+  function intensiveQuestionFor(passageId, qNo) {
+    const pack = intensiveFor(passageId);
+    if (!pack || !Array.isArray(pack.questions)) return null;
+    return pack.questions.find(q => Number(q.no) === Number(qNo) || Number(q.examNo) === Number(qNo)) || null;
   }
 
   function attemptsFor(passageId) {
@@ -1300,6 +1317,9 @@
     currentPassageId = id;
     showTranslations = false;
     showStudyPack = false;
+    showIntensiveMode = false;
+    intensiveView = 'all';
+    activeEvidenceSid = null;
     const prev = attemptsFor(id)[0];
     if (!prev && activeDraft && activeDraft.passageId === id && !activeDraft.submittedAttemptId) {
       // Preserve in-progress unsubmitted draft for this passage
@@ -1343,6 +1363,9 @@
     currentPassageId = validIds[0];
     showTranslations = false;
     showStudyPack = false;
+    showIntensiveMode = false;
+    intensiveView = 'all';
+    activeEvidenceSid = null;
     setView('studio');
     saveReadingDraft();
     toast(`已进入套卷模考：${setTitle}（共 ${validIds.length} 篇，限时 ${timeLimitMin} 分钟）`);
@@ -1367,6 +1390,9 @@
     activeDraft = { passageId: id, startedAt: Date.now(), answers: {}, marks: {}, submittedAttemptId: null };
     showTranslations = false;
     showStudyPack = false;
+    showIntensiveMode = false;
+    intensiveView = 'all';
+    activeEvidenceSid = null;
     wordPop.hidden = true;
     saveReadingDraft();
     render();
@@ -1440,7 +1466,10 @@
     saveState();
     markDirty('reading-submit');
     wordPop.hidden = true;
-    toast(`已交卷：${attempt.score} / ${attempt.total}（已生成本篇复盘引导与知识点卡）`);
+    const hasInt = Boolean(intensiveFor(p.id));
+    toast(hasInt
+      ? `已交卷：${attempt.score} / ${attempt.total}（✨ 已自动解锁「📖 逐句精读模式」）`
+      : `已交卷：${attempt.score} / ${attempt.total}（已生成本篇复盘引导与知识点卡）`);
     render();
   }
 
@@ -1611,7 +1640,7 @@
           <span class="tier tier-${p.difficulty}">${TIER_META[p.difficulty]?.name || p.difficulty}</span>
           <span class="origin-badge ${p.origin === 'official' ? 'official' : ''}">${p.origin === 'official' ? '官方真题' : '分级精编'}</span>
           <span class="origin-badge">${esc(p.year)}</span>
-          ${p.translations?.length ? '<span class="origin-badge">含译文+精读卡</span>' : ''}
+          ${intensiveFor(p.id) ? '<span class="origin-badge official">📖 含逐句精读</span>' : (p.translations?.length ? '<span class="origin-badge">含译文+精读卡</span>' : '')}
         </div>
         <div class="p-card-title">${esc(p.title)}</div>
         <div class="p-card-sub">${esc(p.sourceLabel || '')}${p.subtitle ? ` · ${esc(p.subtitle)}` : ''}</div>
@@ -1757,6 +1786,214 @@
     </section>`;
   }
 
+  function escapeRegex(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function renderIntensiveSentenceEn(sent, collected) {
+    const text = String(sent.en || '');
+    const vocabList = Array.isArray(sent.vocab) ? sent.vocab : [];
+    if (!vocabList.length) return tokenizeParagraph(text, collected);
+
+    // Find non-overlapping matches for vocab items (longest phrase first)
+    const sorted = [...vocabList]
+      .filter(v => v && v.word && String(v.word).trim().length >= 2)
+      .sort((a, b) => String(b.word).length - String(a.word).length);
+
+    const spans = [];
+    const overlaps = (s, e) => spans.some(sp => s < sp.end && e > sp.start);
+
+    for (const v of sorted) {
+      const rawW = String(v.word).trim();
+      const base = rawW.replace(/\s*\(.*?\)\s*/g, '').trim();
+      if (!base) continue;
+      const candidates = [base];
+      if (!/\s/.test(base) && base.length >= 4) {
+        const stem = base.endsWith('e') ? base.slice(0, -1) : base;
+        candidates.push(`${escapeRegex(base)}(?:s|es|ed|ing|d)?`);
+        if (stem.length >= 3) candidates.push(`${escapeRegex(stem)}(?:ing|ed|es|ies|ied|s)`);
+      }
+      let matched = null;
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const pat = ci === 0 ? escapeRegex(candidates[ci]).replace(/\s+/g, '\\s+') : candidates[ci];
+        try {
+          const re = new RegExp(`(?<![A-Za-z])${pat}(?![A-Za-z])`, 'ig');
+          let m;
+          while ((m = re.exec(text)) !== null) {
+            const st = m.index;
+            const en = st + m[0].length;
+            if (!overlaps(st, en)) {
+              matched = { start: st, end: en, text: m[0], vocab: v };
+              break;
+            }
+          }
+        } catch {}
+        if (matched) break;
+      }
+      if (matched) spans.push(matched);
+    }
+
+    if (!spans.length) return tokenizeParagraph(text, collected);
+    spans.sort((a, b) => a.start - b.start);
+
+    let out = '';
+    let pos = 0;
+    for (const sp of spans) {
+      if (sp.start > pos) out += tokenizeParagraph(text.slice(pos, sp.start), collected);
+      const v = sp.vocab;
+      const added = collected.has(SyncModel.normWord(v.word));
+      const tip = `${v.word}：${v.meaning}${v.note ? '｜' + v.note : ''}（点击一键加入词卡单词本）`;
+      out += `<button type="button" class="int-hl-word ${added ? 'added' : ''}" data-int-add-word="${esc(v.word)}" data-int-add-meaning="${esc(v.meaning || '')}" data-int-add-note="${esc(v.note || '')}" data-int-add-sent="${esc(text)}" title="${esc(tip)}">${esc(sp.text)}<span class="int-hl-plus" aria-hidden="true">${added ? '✓' : '+'}</span></button>`;
+      pos = sp.end;
+    }
+    if (pos < text.length) out += tokenizeParagraph(text.slice(pos), collected);
+    return out;
+  }
+
+  function renderIntensiveModeHtml(p, intPack, collected, attempt) {
+    if (!attempt || !intPack) return '';
+    const paras = Array.isArray(intPack.paragraphs) ? intPack.paragraphs : [];
+    let totalSents = 0;
+    let hardCount = 0;
+    let qRefSentCount = 0;
+    for (const para of paras) {
+      for (const s of (para.sentences || [])) {
+        totalSents++;
+        if (s.isHard) hardCount++;
+        if (Array.isArray(s.qRefs) && s.qRefs.length) qRefSentCount++;
+      }
+    }
+
+    const openSet = intensiveOpenParas[p.id] || (intensiveOpenParas[p.id] = new Set([1]));
+    const revealedSet = intensiveRevealedSents[p.id] || (intensiveRevealedSents[p.id] = new Set());
+    let keyMatched = 0;
+
+    const parasHtml = paras.map(para => {
+      const sents = Array.isArray(para.sentences) ? para.sentences : [];
+      const visibleSents = intensiveView === 'key'
+        ? sents.filter(s => s.isHard || (Array.isArray(s.qRefs) && s.qRefs.length > 0))
+        : sents;
+      if (intensiveView === 'key') keyMatched += visibleSents.length;
+      if (intensiveView === 'key' && !visibleSents.length) return '';
+
+      const paraQRefs = [];
+      for (const s of sents) {
+        for (const qr of (s.qRefs || [])) {
+          const lbl = `Q${qr.examNo || qr.qNo}`;
+          if (!paraQRefs.includes(lbl)) paraQRefs.push(lbl);
+        }
+      }
+      const isCollapsed = intensiveView === 'fold' && !openSet.has(para.paraNo);
+
+      const sentsHtml = isCollapsed ? '' : `<div class="int-sent-list">${visibleSents.map(s => {
+        const qRefs = Array.isArray(s.qRefs) ? s.qRefs : [];
+        const vocab = Array.isArray(s.vocab) ? s.vocab : [];
+        const isHit = activeEvidenceSid === s.sid;
+        const isRevealed = intensiveView !== 'blind' || revealedSet.has(s.sid);
+
+        const qBadges = qRefs.map(qr =>
+          `<button type="button" class="int-badge qref" data-int-jump-q="${esc(qr.qNo)}" title="跳到右侧第 ${esc(qr.examNo || qr.qNo)} 题解析">🎯 Q${esc(qr.examNo || qr.qNo)} 题眼</button>`
+        ).join('');
+
+        const synTagsHtml = (Array.isArray(s.syntaxTags) ? s.syntaxTags : []).map(t =>
+          `<span class="int-syn-tag">${esc(t)}</span>`
+        ).join('');
+
+        const zhHtml = intensiveView === 'blind'
+          ? (isRevealed
+              ? `<div class="int-zh-box"><span class="int-zh-lbl">译</span><span style="flex:1">${esc(s.zh)}</span><button type="button" class="int-zh-unmask-btn" data-int-reveal="${esc(s.sid)}">🙈 再遮盖</button></div>`
+              : `<button type="button" class="int-zh-box masked" data-int-reveal="${esc(s.sid)}"><span class="int-zh-lbl">译</span><span class="int-zh-blur">${esc(s.zh)}</span><span class="int-zh-mask-tip">👁 点击核对中文译文</span></button>`)
+          : `<div class="int-zh-box"><span class="int-zh-lbl">译</span><span>${esc(s.zh)}</span></div>`;
+
+        const qRefBoxHtml = qRefs.map(qr =>
+          `<div class="int-qref-box"><strong>🎯 真题 Q${esc(qr.examNo || qr.qNo)} 题眼：</strong>${esc(qr.hint)}</div>`
+        ).join('');
+
+        const vocabHtml = vocab.length ? `<div class="int-vocab-strip">${vocab.map(v => {
+          const added = collected.has(SyncModel.normWord(v.word));
+          return `<div class="int-vocab-chip">
+            <div class="int-vocab-top">
+              <span class="int-vocab-word" lang="en">${esc(v.word)}</span>
+              <div class="int-vocab-acts">
+                <button type="button" class="mini-btn" data-int-speak="${esc(v.word)}" title="朗读该词">🔊</button>
+                <button type="button" class="${added ? 'ok-sm' : 'ghost-sm'}" data-int-add-word="${esc(v.word)}" data-int-add-meaning="${esc(v.meaning || '')}" data-int-add-note="${esc(v.note || '')}" data-int-add-sent="${esc(s.en)}">${added ? '✓ 已入词本' : '➕ 加入词卡单词本'}</button>
+              </div>
+            </div>
+            <div class="int-vocab-meaning">${esc(v.meaning)}</div>
+            ${v.note ? `<div class="int-vocab-note">${esc(v.note)}</div>` : ''}
+          </div>`;
+        }).join('')}</div>` : '';
+
+        return `<article class="int-sent-card ${s.isHard ? 'is-hard' : ''} ${qRefs.length ? 'is-qref' : ''} ${isHit ? 'evidence-hit' : ''}" id="int-sent-${esc(s.sid)}" data-sid="${esc(s.sid)}">
+          <div class="int-sent-top">
+            <div class="int-sent-tags">
+              <span class="int-sid">${esc(s.sid)}</span>
+              ${s.isHard ? '<span class="int-badge hard">🔥 长难句</span>' : ''}
+              ${qBadges}
+            </div>
+            <button type="button" class="mini-btn" data-int-speak="${esc(s.en)}" title="朗读整句英文">🔊 朗读原句</button>
+          </div>
+          <div class="int-sent-en" lang="en" style="--art-size:${fontSize}px">${renderIntensiveSentenceEn(s, collected)}</div>
+          <div class="int-sent-syntax">${synTagsHtml}<span class="int-syn-text">${esc(s.syntax)}</span></div>
+          ${zhHtml}
+          ${qRefBoxHtml}
+          ${vocabHtml}
+        </article>`;
+      }).join('')}</div>`;
+
+      return `<section class="int-para-group ${isCollapsed ? 'collapsed' : ''}" id="para-${para.paraNo}" data-para="${para.paraNo}">
+        <button type="button" class="int-para-head" data-int-toggle-para="${para.paraNo}">
+          <span class="int-para-head-left">
+            <span class="int-para-badge">第 [${para.paraNo}] 段</span>
+            <span class="int-para-sum">${esc(para.summary || '')}</span>
+          </span>
+          <span class="int-para-meta">
+            ${paraQRefs.map(lbl => `<span class="origin-badge official">${esc(lbl)}</span>`).join('')}
+            <span>${visibleSents.length}/${sents.length} 句</span>
+            ${intensiveView === 'fold' ? `<span>${isCollapsed ? '▸ 展开' : '▾ 收起'}</span>` : ''}
+          </span>
+        </button>
+        ${sentsHtml}
+      </section>`;
+    }).join('');
+
+    const subActions = intensiveView === 'fold'
+      ? `<div class="int-sub-actions">
+          <span>逐段折叠态：点任意段标题展开/收起</span>
+          <button type="button" class="ghost-sm" data-int-fold-all="open">全部展开</button>
+          <button type="button" class="ghost-sm" data-int-fold-all="close">全部折叠</button>
+        </div>`
+      : intensiveView === 'blind'
+        ? `<div class="int-sub-actions">
+            <span>口译盲练态：先看英文拆句型自己翻，再点遮罩核对译文（已核对 ${revealedSet.size}/${totalSents} 句）</span>
+            <button type="button" class="ghost-sm" data-int-reveal-all="show">全部显示译文</button>
+            <button type="button" class="ghost-sm" data-int-reveal-all="hide">全部重新遮盖</button>
+          </div>`
+        : intensiveView === 'key'
+          ? `<div class="int-sub-actions"><span>已筛出 ${keyMatched} / ${totalSents} 句高频长难句与真题题眼句，快速攻克核心失分句。</span></div>`
+          : `<div class="int-sub-actions"><span>点击句内琥珀色高亮词块或下方词卡可一键加入「生词队列」并经 GitHub 同步回手机词卡；点 🔊 朗读原句。</span></div>`;
+
+    return `<section id="intensive-stage" class="int-stage" aria-label="逐句精读模式">
+      <div class="int-toolbar">
+        <div class="int-tb-head">
+          <div class="int-tb-title">
+            <span>📖 逐句精读模式（已解锁）</span>
+            <span class="int-tb-stat">共 ${paras.length} 段 · ${totalSents} 句 · ${hardCount} 长难句 · ${qRefSentCount} 题眼句</span>
+          </div>
+          <button type="button" class="ghost-sm" id="btn-exit-intensive">返回纯原文视图</button>
+        </div>
+        <div class="int-view-tabs" role="tablist" aria-label="逐句精读视图切换">
+          <button type="button" class="int-view-btn ${intensiveView === 'all' ? 'active' : ''}" data-int-view="all">📖 逐句展开全部</button>
+          <button type="button" class="int-view-btn ${intensiveView === 'fold' ? 'active' : ''}" data-int-view="fold">📂 逐段折叠</button>
+          <button type="button" class="int-view-btn ${intensiveView === 'key' ? 'active' : ''}" data-int-view="key">🎯 仅看长难句与题眼句</button>
+          <button type="button" class="int-view-btn ${intensiveView === 'blind' ? 'active' : ''}" data-int-view="blind">🙈 遮盖中文练口译</button>
+        </div>
+        ${subActions}
+      </div>
+      ${parasHtml}
+    </section>`;
+  }
+
   function renderSetRibbon() {
     if (!activeSet) return '';
     let totalAns = 0;
@@ -1814,7 +2051,7 @@
     const prog = sopProgress[p.id] || {};
     const step1Done = Boolean(attempt);
     const step2Done = Boolean(prog.located || (attempt && attempt.items.some(x => (x.errorTags || []).length)));
-    const step3Done = Boolean(prog.studied || showTranslations || showStudyPack);
+    const step3Done = Boolean(prog.studied || showTranslations || showStudyPack || showIntensiveMode);
     const step4Done = Boolean(prog.collected || activeQueue().some(x => x.passageId === p.id));
     const step5Done = Boolean(prog.synced || (ghConfig.lastSyncAt && attempt && ghConfig.lastSyncAt >= attempt.submittedAt));
 
@@ -1873,7 +2110,7 @@
 
     const prog = sopProgress[p.id] || {};
     const step1Done = Boolean(prog.located || attempt.items.some(x => (x.errorTags || []).length));
-    const step2Done = Boolean(prog.studied || showTranslations || showStudyPack);
+    const step2Done = Boolean(prog.studied || showTranslations || showStudyPack || showIntensiveMode);
     const step3Done = Boolean(prog.collected || activeQueue().some(x => x.passageId === p.id));
     const step4Done = Boolean(prog.synced || (ghConfig.lastSyncAt && ghConfig.lastSyncAt >= attempt.submittedAt));
 
@@ -1908,6 +2145,17 @@
       </div>`;
     }).join('');
 
+    const intPack = intensiveFor(p.id);
+    const intSentTotal = intPack ? (intPack.paragraphs || []).reduce((acc, pr) => acc + (pr.sentences?.length || 0), 0) : 0;
+    const intUnlockBanner = intPack ? `
+      <div class="int-unlock-banner">
+        <div class="int-unlock-copy">
+          <b>📖 逐句精读模式（已解锁 · 全文 ${intSentTotal} 句逐句翻译 + 句型拆解 + 题眼 + 一键加词本）</b>
+          <span>支持「逐句展开 / 逐段折叠 / 仅看长难句与题眼 / 遮盖中文练口译」与 🔊 朗读原句</span>
+        </div>
+        <button type="button" class="solid-sm" id="btn-result-open-intensive">${showIntensiveMode ? '📖 定位逐句精读' : '📖 逐句精读模式（已解锁）'}</button>
+      </div>` : '';
+
     return `
       <section class="coach-card reading-coach">
         <div class="coach-head">
@@ -1917,6 +2165,7 @@
           </div>
           <button type="button" class="ghost-sm" id="btn-toggle-rguide">${showReadingGuide ? '收起引导' : '展开复盘引导'}</button>
         </div>
+        ${intUnlockBanner}
         ${showReadingGuide ? `
           <p class="coach-diag">${diagMsg}</p>
           ${focusBtns ? `<div class="coach-act-row" style="margin-bottom:10px">${focusBtns}</div>` : ''}
@@ -1976,30 +2225,36 @@
     }
     const draft = activeDraftForCurrent();
     const attempt = currentAttempt();
+    const intPack = intensiveFor(p.id);
+    const canShowIntensive = Boolean(attempt && intPack);
+    const intensiveActive = Boolean(canShowIntensive && showIntensiveMode);
     const collected = collectedSet();
     const userHl = new Set(state.reading.highlights?.[p.id] || []);
     const paraNotes = state.reading.paraNotes?.[p.id] || {};
     const trans = p.translations || [];
 
-    const parasHtml = p.paragraphs.map((text, i) => {
-      const num = i + 1;
-      const note = paraNotes[num] || '';
-      const transHtml = attempt && showTranslations && trans[i]
-        ? `<div class="para-trans">${esc(trans[i])}</div>` : '';
-      const noteHtml = highlightMode
-        ? `<div class="para-note-box"><input type="text" class="para-note-input" data-pnote-para="${num}" value="${esc(note)}" placeholder="第 [${num}] 段段意批注（选填，自动保存）…"></div>`
-        : (note ? `<div class="para-note-pill">段意批注：${esc(note)}</div>` : '');
-      return `<div class="para-block">
-        <p class="para ${userHl.has(num) ? 'user-hl' : ''}" id="para-${num}" data-para="${num}" style="--art-size:${fontSize}px">
-          <span class="para-num">[${num}]</span>${tokenizeParagraph(text, collected)}
-        </p>
-        ${transHtml}
-        ${noteHtml}
-      </div>`;
-    }).join('');
+    const parasHtml = intensiveActive
+      ? renderIntensiveModeHtml(p, intPack, collected, attempt)
+      : p.paragraphs.map((text, i) => {
+          const num = i + 1;
+          const note = paraNotes[num] || '';
+          const transHtml = attempt && showTranslations && trans[i]
+            ? `<div class="para-trans">${esc(trans[i])}</div>` : '';
+          const noteHtml = highlightMode
+            ? `<div class="para-note-box"><input type="text" class="para-note-input" data-pnote-para="${num}" value="${esc(note)}" placeholder="第 [${num}] 段段意批注（选填，自动保存）…"></div>`
+            : (note ? `<div class="para-note-pill">段意批注：${esc(note)}</div>` : '');
+          return `<div class="para-block">
+            <p class="para ${userHl.has(num) ? 'user-hl' : ''}" id="para-${num}" data-para="${num}" style="--art-size:${fontSize}px">
+              <span class="para-num">[${num}]</span>${tokenizeParagraph(text, collected)}
+            </p>
+            ${transHtml}
+            ${noteHtml}
+          </div>`;
+        }).join('');
 
     const qsHtml = p.questions.map(q => {
       const itemRec = attempt ? attempt.items.find(x => x.no === q.no) : null;
+      const iq = attempt ? intensiveQuestionFor(p.id, q.no) : null;
       const chosen = attempt ? itemRec?.chosen : draft.answers[q.no];
       const mark = attempt ? itemRec?.mark : (draft.marks[q.no] || '');
       const optsHtml = q.options.map((opt, idx) => {
@@ -2019,14 +2274,27 @@
           const on = (itemRec.errorTags || []).includes(tag);
           return `<button type="button" class="err-tag ${on ? 'on' : ''}" data-err-q="${q.no}" data-err-tag="${esc(tag)}">${esc(tag)}</button>`;
         }).join('');
+        const evPara = iq?.evidencePara || q.evidencePara;
+        const evQuote = iq?.evidenceQuote || q.evidenceQuote;
+        const expText = iq?.explanation || q.explanation;
+        const trapText = iq?.trapNote || q.trapNote;
+        const trapsHtml = Array.isArray(iq?.traps) && iq.traps.length
+          ? `<div class="q-traps-list">${iq.traps.map(tr =>
+              `<div class="q-trap-row"><span class="q-trap-type">${esc(tr.letter)} 项 · ${esc(tr.type)}</span><span>${esc(tr.reason)}</span></div>`
+            ).join('')}</div>`
+          : (trapText ? `<p class="q-trap">干扰项拆解：${esc(trapText)}</p>` : '');
         reviewHtml = `<div class="q-review">
           <div class="q-verdict ${itemRec.correct ? 'ok' : 'bad'}">
             <span>${itemRec.correct ? '✓ 答对了' : `✕ 选了 ${chosen >= 0 ? LETTERS[chosen] : '未选'}，正解为 ${LETTERS[q.answer]}`}</span>
-            <button type="button" class="ghost-sm" data-locate-para="${q.evidencePara}">定位原文第 [${q.evidencePara}] 段</button>
+            <div class="pane-bar-group">
+              ${iq?.evidenceSent ? `<button type="button" class="ghost-sm" data-locate-sent="${esc(iq.evidenceSent)}">🎯 精读定位 ${esc(iq.evidenceSent)}</button>` : ''}
+              <button type="button" class="ghost-sm" data-locate-para="${evPara}">定位原文第 [${evPara}] 段</button>
+            </div>
           </div>
-          <p class="q-quote">“${esc(q.evidenceQuote)}”</p>
-          <p class="q-exp">${esc(q.explanation)}</p>
-          ${q.trapNote ? `<p class="q-trap">干扰项拆解：${esc(q.trapNote)}</p>` : ''}
+          <p class="q-quote">“${esc(evQuote)}”</p>
+          ${iq?.paraphrase ? `<div class="q-paraphrase"><strong>🔁 同义替换：</strong>${esc(iq.paraphrase)}</div>` : ''}
+          <p class="q-exp">${esc(expText)}</p>
+          ${trapsHtml}
           ${(!itemRec.correct || itemRec.mark === 'hesitant') ? `<div>
             <div style="font-size:12px;color:var(--muted);margin-bottom:5px">标记错因 / 犹豫原因（自动进入「错题本」与分析报告）：</div>
             <div class="err-tags">${errTagsHtml}</div>
@@ -2035,10 +2303,11 @@
         </div>`;
       }
 
-      return `<article class="q-card">
+      return `<article class="q-card" id="q-card-${q.no}">
         <div class="q-head">
-          <div style="display:flex;align-items:center;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span class="q-no">Q${q.no}</span>
+            ${q.examNo && q.examNo !== q.no ? `<span class="q-exam-no">真题 Q${q.examNo}</span>` : ''}
             <span class="q-type">${esc(q.type)}</span>
           </div>
           <div class="conf-group">
@@ -2071,7 +2340,8 @@
             <div class="pane-bar-group">
               <button type="button" class="ghost-sm" data-view-jump="library">← 题库</button>
               <span class="tier tier-${p.difficulty}">${TIER_META[p.difficulty]?.name || p.difficulty}</span>
-              ${attempt ? `<button type="button" class="ghost-sm ${showTranslations ? 'active' : ''}" id="btn-toggle-trans">${showTranslations ? '隐藏译文' : '逐段译文'}</button>` : ''}
+              ${canShowIntensive ? `<button type="button" class="intensive-toggle-btn ${intensiveActive ? 'active' : ''}" id="btn-toggle-intensive">${intensiveActive ? '📖 逐句精读模式（已开启）' : '📖 逐句精读模式（已解锁）'}</button>` : ''}
+              ${attempt && !intensiveActive ? `<button type="button" class="ghost-sm ${showTranslations ? 'active' : ''}" id="btn-toggle-trans">${showTranslations ? '隐藏译文' : '逐段译文'}</button>` : ''}
               ${attempt && p.studyPack ? `<button type="button" class="ghost-sm ${showStudyPack ? 'active' : ''}" id="btn-toggle-study">${showStudyPack ? '收起精读卡' : '精读卡（长难句/替换）'}</button>` : ''}
             </div>
             <div class="pane-bar-group">
@@ -3845,6 +4115,9 @@
       // Exam set ribbon controls
       if (btn.dataset.setIdx !== undefined && activeSet) {
         activeSet.activeIndex = Number(btn.dataset.setIdx);
+        showIntensiveMode = false;
+        intensiveView = 'all';
+        activeEvidenceSid = null;
         wordPop.hidden = true;
         saveReadingDraft();
         render();
@@ -3870,14 +4143,151 @@
         if (s === 1) { toast(att ? '✓ 已完成一刷交卷！' : '第一步：专心限时选出 5 题答案并标「稳/犹」，完成后点右下角交卷'); return; }
         if (!att) { toast('请先完成第 ① 步闭卷限时交卷，再解锁后续精读步骤'); return; }
         if (s === 2) { markSop('located'); toast('点击右栏错题/犹豫题上的「定位原文」并勾选错因标签'); renderKeepStudioScroll(); return; }
-        if (s === 3) { showStudyPack = true; showTranslations = true; markSop('studied'); renderKeepStudioScroll(); toast('已为你同时展开「精读卡」与「逐段译文」'); return; }
+        if (s === 3) {
+          if (intensiveFor(currentPassageId)) {
+            showIntensiveMode = true;
+            markSop('studied');
+            renderKeepStudioScroll();
+            toast('已为你开启「📖 逐句精读模式」（逐句译文 + 句型拆解 + 题眼 + 一键加词本）');
+          } else {
+            showStudyPack = true; showTranslations = true; markSop('studied'); renderKeepStudioScroll(); toast('已为你同时展开「精读卡」与「逐段译文」');
+          }
+          return;
+        }
         if (s === 4) { toast('点击原文生词或拖选多词短语，收入「生词队列」；也可在精读卡一键「+ 收词」'); return; }
         if (s === 5) { markSop('synced'); syncWithGitHub(false); return; }
       }
       if (btn.id === 'btn-toggle-trans') { showTranslations = !showTranslations; if (showTranslations) markSop('studied'); renderKeepStudioScroll(); return; }
       if (btn.id === 'btn-toggle-study') { showStudyPack = !showStudyPack; if (showStudyPack) markSop('studied'); renderKeepStudioScroll(); return; }
+      if (btn.id === 'btn-toggle-intensive') {
+        if (!currentAttempt() || !intensiveFor(currentPassageId)) return;
+        showIntensiveMode = !showIntensiveMode;
+        if (showIntensiveMode) markSop('studied');
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.id === 'btn-exit-intensive') {
+        showIntensiveMode = false;
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.id === 'btn-result-open-intensive') {
+        if (!currentAttempt() || !intensiveFor(currentPassageId)) return;
+        showIntensiveMode = true;
+        markSop('studied');
+        render();
+        requestAnimationFrame(() => {
+          document.getElementById('intensive-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        return;
+      }
+      if (btn.dataset.intView) {
+        if (!currentAttempt()) return;
+        intensiveView = btn.dataset.intView;
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.dataset.intTogglePara) {
+        if (!currentAttempt() || intensiveView !== 'fold') return;
+        const pno = Number(btn.dataset.intTogglePara);
+        const set = intensiveOpenParas[currentPassageId] || (intensiveOpenParas[currentPassageId] = new Set([1]));
+        if (set.has(pno)) set.delete(pno);
+        else set.add(pno);
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.dataset.intFoldAll) {
+        const pack = intensiveFor(currentPassageId);
+        if (!pack) return;
+        const set = intensiveOpenParas[currentPassageId] || (intensiveOpenParas[currentPassageId] = new Set());
+        set.clear();
+        if (btn.dataset.intFoldAll === 'open') {
+          for (const pr of (pack.paragraphs || [])) set.add(pr.paraNo);
+        }
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.dataset.intReveal) {
+        const sid = btn.dataset.intReveal;
+        const set = intensiveRevealedSents[currentPassageId] || (intensiveRevealedSents[currentPassageId] = new Set());
+        if (set.has(sid)) set.delete(sid);
+        else set.add(sid);
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.dataset.intRevealAll) {
+        const pack = intensiveFor(currentPassageId);
+        if (!pack) return;
+        const set = intensiveRevealedSents[currentPassageId] || (intensiveRevealedSents[currentPassageId] = new Set());
+        set.clear();
+        if (btn.dataset.intRevealAll === 'show') {
+          for (const pr of (pack.paragraphs || [])) {
+            for (const s of (pr.sentences || [])) set.add(s.sid);
+          }
+        }
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.dataset.intSpeak) {
+        speakWord(btn.dataset.intSpeak, 'en-US');
+        return;
+      }
+      if (btn.dataset.intAddWord) {
+        const word = btn.dataset.intAddWord;
+        const meaning = btn.dataset.intAddMeaning || '';
+        const note = btn.dataset.intAddNote || '';
+        const sent = btn.dataset.intAddSent || '';
+        const gloss = note ? `${meaning}｜${note}` : meaning;
+        const already = collectedSet().has(SyncModel.normWord(word));
+        addWordRecord(word, gloss, sent, false);
+        markSop('collected');
+        toast(already
+          ? `✓ 「${word}」已在词卡单词本中（已更新精读语境）`
+          : `✓ 已将「${word}」加入词卡单词本（将经 GitHub 同步至手机）`);
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.dataset.intJumpQ) {
+        const qCard = document.getElementById(`q-card-${btn.dataset.intJumpQ}`);
+        if (qCard) {
+          document.querySelectorAll('.q-card.jump-hit').forEach(el => el.classList.remove('jump-hit'));
+          qCard.classList.add('jump-hit');
+          qCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          setTimeout(() => qCard.classList.remove('jump-hit'), 2400);
+        }
+        return;
+      }
+      if (btn.dataset.locateSent) {
+        if (!currentAttempt() || !intensiveFor(currentPassageId)) return;
+        const sid = btn.dataset.locateSent;
+        const mPara = /^P(\d+)S/i.exec(sid);
+        showIntensiveMode = true;
+        if (intensiveView === 'fold' && mPara) {
+          const set = intensiveOpenParas[currentPassageId] || (intensiveOpenParas[currentPassageId] = new Set([1]));
+          set.add(Number(mPara[1]));
+        } else if (intensiveView === 'key') {
+          intensiveView = 'all';
+        }
+        activeEvidenceSid = sid;
+        markSop('located');
+        render();
+        requestAnimationFrame(() => {
+          const el = document.getElementById(`int-sent-${sid}`);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        return;
+      }
       if (btn.id === 'btn-toggle-rguide') { showReadingGuide = !showReadingGuide; renderKeepStudioScroll(); return; }
-      if (btn.id === 'btn-rguide-open-study') { showStudyPack = true; showTranslations = true; markSop('studied'); renderKeepStudioScroll(); toast('已在左侧为你展开本篇「精读卡（长难句/替换）」与「逐段译文」'); return; }
+      if (btn.id === 'btn-rguide-open-study') {
+        if (intensiveFor(currentPassageId)) {
+          showIntensiveMode = true; markSop('studied'); render();
+          requestAnimationFrame(() => document.getElementById('intensive-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+          toast('已在左侧开启「📖 逐句精读模式」');
+        } else {
+          showStudyPack = true; showTranslations = true; markSop('studied'); renderKeepStudioScroll(); toast('已在左侧为你展开本篇「精读卡（长难句/替换）」与「逐段译文」');
+        }
+        return;
+      }
       if (btn.id === 'btn-rguide-sync') { markSop('synced'); syncWithGitHub(false); return; }
       if (btn.id === 'mode-lookup') { highlightMode = false; renderKeepStudioScroll(); return; }
       if (btn.id === 'mode-hl') { highlightMode = true; wordPop.hidden = true; hideSelBar(); renderKeepStudioScroll(); return; }
@@ -4113,7 +4523,7 @@
       return;
     }
 
-    // Paragraph highlight OR word tap lookup
+    // Paragraph highlight OR word tap lookup (works in both plain .para and intensive .int-sent-en)
     const paraEl = e.target.closest('.para');
     if (paraEl && view === 'studio') {
       const pNum = Number(paraEl.dataset.para);
@@ -4138,6 +4548,12 @@
         }
         const p = passageById(currentPassageId);
         openWordPop(tokEl.dataset.tok, p?.paragraphs?.[pNum - 1] || '');
+      }
+    } else if (view === 'studio') {
+      const intSentEl = e.target.closest('.int-sent-en');
+      const tokEl = intSentEl ? e.target.closest('.tok') : null;
+      if (tokEl) {
+        openWordPop(tokEl.dataset.tok, intSentEl.textContent || '');
       }
     }
   });
@@ -4289,11 +4705,11 @@
     if (persist) {
       try { localStorage.setItem(PHONE_MODE_KEY, '1'); } catch {}
     }
-    document.body.classList.add('phone-listen-mode');
+    document.body.classList.remove('phone-listen-mode');
     document.getElementById('phone-lock').hidden = true;
     document.getElementById('app').hidden = false;
     document.querySelectorAll('.top-tab[data-view="library"], .top-tab[data-view="studio"]').forEach(b => {
-      b.hidden = true;
+      b.hidden = false;
     });
     const guideBtn = document.getElementById('btn-phone-guide');
     if (guideBtn) guideBtn.hidden = false;
@@ -4302,9 +4718,24 @@
     setView('listening');
   }
 
+  function enterPhoneReadingMode() {
+    try { localStorage.removeItem(PHONE_MODE_KEY); } catch {}
+    document.body.classList.remove('phone-listen-mode');
+    document.getElementById('phone-lock').hidden = true;
+    document.getElementById('app').hidden = false;
+    document.querySelectorAll('.top-tab[data-view="library"], .top-tab[data-view="studio"]').forEach(b => {
+      b.hidden = false;
+    });
+    const guideBtn = document.getElementById('btn-phone-guide');
+    if (guideBtn) guideBtn.hidden = false;
+    setView(currentPassageId ? 'studio' : 'library');
+  }
+
+  document.getElementById('btn-phone-reading')?.addEventListener('click', enterPhoneReadingMode);
+  document.getElementById('btn-phone-listen')?.addEventListener('click', () => enterPhoneListenMode(true));
+
   document.getElementById('btn-phone-guide')?.addEventListener('click', () => {
     window.ListeningStudio?.stopPlayback?.();
-    try { localStorage.removeItem(PHONE_MODE_KEY); } catch {}
     document.body.classList.remove('phone-listen-mode');
     document.getElementById('app').hidden = true;
     document.getElementById('phone-lock').hidden = false;
@@ -4313,25 +4744,28 @@
   updateApkDownloadUI();
   fetchApkVersionMeta();
 
-  if (isPhone) {
-    document.getElementById('btn-phone-listen')?.addEventListener('click', () => enterPhoneListenMode(true));
-    let rememberedPhoneMode = false;
-    try { rememberedPhoneMode = localStorage.getItem(PHONE_MODE_KEY) === '1'; } catch {}
-    if (rememberedPhoneMode) {
-      enterPhoneListenMode(false);
-    } else {
-      document.getElementById('phone-lock').hidden = false;
-      document.getElementById('app').hidden = true;
-    }
-    runStartupSilentPull();
-  } else {
-    const restoreStudio = restoreReadingDraft();
-    const restoreListening = !restoreStudio && Boolean(window.ListeningStudio?.restoreDraftIfAny?.());
-    if (restoreStudio) setView('studio');
-    else if (restoreListening) setView('listening');
+  // All screen sizes (Tablet 1280x800 + Phone 390x844) now unlock full Reading + Intensive Reading + Listening directly
+  document.getElementById('phone-lock').hidden = true;
+  document.getElementById('app').hidden = false;
+  if (isPhone || window.innerWidth <= 720) {
+    const guideBtn = document.getElementById('btn-phone-guide');
+    if (guideBtn) guideBtn.hidden = false;
+  }
+  const restoreStudio = restoreReadingDraft();
+  const restoreListening = !restoreStudio && Boolean(window.ListeningStudio?.restoreDraftIfAny?.());
+  if (restoreStudio) setView('studio');
+  else if (restoreListening) setView('listening');
+  else if (isPhone) {
+    let rememberedListen = false;
+    try { rememberedListen = localStorage.getItem(PHONE_MODE_KEY) === '1'; } catch {}
+    if (rememberedListen) enterPhoneListenMode(false);
     else render();
-    runStartupSilentPull();
+  } else {
+    render();
+  }
+  runStartupSilentPull();
 
+  if (!isPhone) {
     // Gentle first-visit onboarding invite (Cite-Checkup style)
     try {
       if (!localStorage.getItem(TOUR_FLAG)) {

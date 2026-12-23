@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tablet-reading-pwa-v21';
+const CACHE_NAME = 'tablet-reading-pwa-v22';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const CORE_ASSETS = [
   './reading.js',
   './live-coach.js',
   './reading-bank.js',
+  './kaoyan-intensive-2012-2015.js',
   './listening-bank.js',
   './listening.js',
   './manifest.webmanifest',

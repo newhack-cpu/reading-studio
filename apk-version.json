@@ -1,12 +1,12 @@
 {
-  "versionCode": 28,
-  "versionName": "4.1.0",
+  "versionCode": 29,
+  "versionName": "4.1.1",
   "packageName": "com.darks.study.cet6cards",
-  "notes": "考研英一五大升级：66组近义词微妙辨析 + 271词一词多义多选专练 + 全选项英文词源透视与一键加词 + 出词自动朗读与静音开关 + 141组固定搭配与48句考纲作文短句遮词回想",
-  "releaseNotes": "考研英一五大升级：66组近义词微妙辨析 + 271词一词多义多选专练 + 全选项英文词源透视与一键加词 + 出词自动朗读与静音开关 + 141组固定搭配与48句考纲作文短句遮词回想",
+  "notes": "v4.1.1：2023–2027 考研英一新纲热词补齐，无损新增 190 词 + 独立新纲热词书 151 词 + EPUB 5500 100% 覆盖 + 72 组近义辨析 / 155 条固定搭配，历史 FSRS 零丢失",
+  "releaseNotes": "v4.1.1：2023–2027 考研英一新纲热词补齐，无损新增 190 词 + 独立新纲热词书 151 词 + EPUB 5500 100% 覆盖 + 72 组近义辨析 / 155 条固定搭配，历史 FSRS 零丢失",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "sha256": "1b8190eb6df028b995a53bf43bb57ddcbe0648fb959225456c07c69e68b96944",
-  "sizeBytes": 6531107,
-  "publishedAt": "2026-12-22T16:05:00Z"
+  "sha256": "ef293e468e9a6dab6b32ed7330c5fdb3c7b415cd20d14be86b306abd82a3fbf9",
+  "sizeBytes": 6563950,
+  "publishedAt": "2026-12-23T10:30:00Z"
 }
