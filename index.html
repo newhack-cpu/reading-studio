@@ -124,9 +124,13 @@
     </div>
   </div>
 
-  <!-- Floating Selection Toolbar for Multi-Word Phrases & Notes -->
-  <div id="sel-bar" class="sel-bar" hidden role="toolbar" aria-label="划选短语收藏">
+  <!-- Floating Selection Toolbar for Evidence Binding & Multi-Word Phrases -->
+  <div id="sel-bar" class="sel-bar" hidden role="toolbar" aria-label="原文划选操作">
     <span id="sel-preview" class="sel-preview"></span>
+    <span id="sel-ev-group" class="sel-ev-group" hidden>
+      <select id="sel-ev-q" class="sel-ev-select" aria-label="选择绑定题号"></select>
+      <button type="button" class="sel-btn primary" id="sel-add-evidence">📌 标为证据</button>
+    </span>
     <button type="button" class="sel-btn primary" id="sel-add-phrase">+ 收为短语/笔记</button>
     <button type="button" class="sel-btn" id="sel-add-writing">★ 写作语料</button>
     <button type="button" class="sel-close" id="sel-close" aria-label="关闭">✕</button>

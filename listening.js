@@ -98,6 +98,10 @@ window.ListeningStudio = (() => {
     return Boolean(subMode === 'practice' && activeSetId && draft && !draft.submittedId);
   }
 
+  function makeListenSessionId() {
+    return `ls_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
   function restoreDraftIfAny() {
     try {
       const raw = JSON.parse(localStorage.getItem(LISTEN_DRAFT_KEY) || 'null');
@@ -112,6 +116,7 @@ window.ListeningStudio = (() => {
       subMode = 'practice';
       draft = {
         secId: sec.id,
+        sessionId: raw.draft.sessionId || makeListenSessionId(),
         answers: raw.draft.answers || {},
         marks: raw.draft.marks || {},
         struck: raw.draft.struck || {},
@@ -361,10 +366,12 @@ window.ListeningStudio = (() => {
     const sec = setObj.sections[activeSecIndex];
     const existing = latestAttempt(sec.id);
     if (!existing && draft && draft.secId === sec.id && !draft.submittedId) {
+      if (!draft.sessionId) draft.sessionId = makeListenSessionId();
       // Keep existing in-progress draft when re-entering the same unsubmitted section
     } else {
       draft = {
         secId: sec.id,
+        sessionId: existing?.sessionId || makeListenSessionId(),
         answers: {},
         marks: {},
         struck: {},
@@ -399,7 +406,7 @@ window.ListeningStudio = (() => {
 
   function submitSection() {
     const { setObj, sec } = currentSetAndSec();
-    if (!sec || !draft) return;
+    if (!sec || !draft || draft.submittedId) return;
     const unanswered = sec.questions.filter(q => !draft.answers[q.no]).length;
     if (unanswered > 0 && !confirm(`还有 ${unanswered} 题没选，确定现在交卷批改并解锁听稿吗？`)) return;
     let score = 0;
@@ -418,8 +425,30 @@ window.ListeningStudio = (() => {
         note: '',
       };
     });
+    const now = Date.now();
+    const sessionId = draft.sessionId || makeListenSessionId();
+    draft.sessionId = sessionId;
+    const attId = `lat_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const prior = (listenState().attempts || []).filter(a => a && a.sectionId === sec.id);
+    const attemptNo = prior.length ? Math.max(prior.length, ...prior.map(a => Number(a.attemptNo || 0))) + 1 : 1;
+    let firstAttemptId = attId;
+    if (prior.length) {
+      const oldest = prior.reduce((best, cur) => {
+        if (cur.isFirstSubmit) return cur;
+        if (best.isFirstSubmit) return best;
+        return (cur.submittedAt || 0) < (best.submittedAt || 0) ? cur : best;
+      }, prior[0]);
+      firstAttemptId = oldest.firstAttemptId || oldest.attemptId || oldest.id || attId;
+    }
     const att = {
-      id: `lat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      id: attId,
+      attemptId: attId,
+      sessionId,
+      submissionKey: `listen:${sec.id}:${sessionId}`,
+      attemptNo,
+      isFirstSubmit: prior.length === 0,
+      firstAttemptId,
+      device: B().deviceId ? B().deviceId() : 'tablet-huawei',
       setId: setObj.id,
       sectionId: sec.id,
       title: `${setObj.year} ${sec.title}`,
@@ -428,9 +457,9 @@ window.ListeningStudio = (() => {
       total: sec.questions.length,
       cetPoints: Math.round(score * weight * 10) / 10,
       maxCetPoints: Math.round(sec.questions.length * weight * 10) / 10,
-      durationSec: Math.max(10, Math.round((Date.now() - draft.startedAt) / 1000)),
-      submittedAt: Date.now(),
-      updatedAt: Date.now(),
+      durationSec: Math.max(1, Math.round((now - draft.startedAt) / 1000)),
+      submittedAt: now,
+      updatedAt: now,
       items,
     };
     listenState().attempts.unshift(att);
@@ -446,7 +475,7 @@ window.ListeningStudio = (() => {
   function redoSection() {
     const { sec } = currentSetAndSec();
     if (!sec) return;
-    draft = { secId: sec.id, answers: {}, marks: {}, struck: {}, startedAt: Date.now(), submittedId: null };
+    draft = { secId: sec.id, sessionId: makeListenSessionId(), answers: {}, marks: {}, struck: {}, startedAt: Date.now(), submittedId: null };
     forceShowTranscript = false;
     loopA = null;
     loopB = null;

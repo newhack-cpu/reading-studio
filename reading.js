@@ -241,6 +241,7 @@
     vocab: Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [] }, rawState.vocab || {}),
     reading: Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, rawState.reading || {}),
     listening: Object.assign({ attempts: [] }, rawState.listening || {}),
+    suspectedDuplicates: Array.isArray(rawState.suspectedDuplicates) ? rawState.suspectedDuplicates : [],
     examLiveBrief: SyncModel.normalizeExamLiveBrief ? SyncModel.normalizeExamLiveBrief(rawState.examLiveBrief) : (rawState.examLiveBrief || null),
     customPassages: Array.isArray(rawState.customPassages) ? rawState.customPassages : [],
     lastAiReport: rawState.lastAiReport || '',
@@ -305,7 +306,8 @@
   const intensiveRevealedSents = {}; // { [passageId]: Set<string> }
   let activeEvidenceSid = null;
   let showReadingGuide = true;
-  let examLockLookup = localStorage.getItem('reading-exam-lock-v1') === '1';
+  let evidenceTargetQ = null; // question number currently picking evidence for (optional, pre- or post-submit)
+  let submittingGuard = false;
   let fontSize = 18;
   let timerHandle = null;
   let syncing = false;
@@ -313,6 +315,7 @@
   let pendingAutoPush = false;
   let authWarnShown = false;
   let syncAuthErrorMsg = '';
+  let syncLastErrorMsg = '';
   let aiBusy = false;
   let activePopWord = null;
   let editingVocabKey = null;
@@ -353,7 +356,33 @@
 
   function hideSelBar() {
     if (selBar) selBar.hidden = true;
+    const prevEl = document.getElementById('sel-preview');
+    if (prevEl) prevEl.textContent = '';
     pendingSelection = null;
+  }
+
+  function closeAndClearWordPop() {
+    if (wordPop) wordPop.hidden = true;
+    activePopWord = null;
+    const wEl = document.getElementById('pop-word');
+    const iEl = document.getElementById('pop-ipa');
+    const lEl = document.getElementById('pop-lemma');
+    const bEl = document.getElementById('pop-body');
+    if (wEl) wEl.textContent = '';
+    if (iEl) iEl.textContent = '';
+    if (lEl) { lEl.textContent = ''; lEl.hidden = true; }
+    if (bEl) bEl.innerHTML = '';
+  }
+
+  function resetReviewUiState() {
+    showTranslations = false;
+    showStudyPack = false;
+    showIntensiveMode = false;
+    intensiveView = 'all';
+    activeEvidenceSid = null;
+    evidenceTargetQ = null;
+    closeAndClearWordPop();
+    hideSelBar();
   }
 
   function toast(msg) {
@@ -399,6 +428,592 @@
 
   function collectedSet() {
     return new Set(activeQueue().map(x => SyncModel.normWord(x.word)));
+  }
+
+  // ---- v23 Session, Versioning, Evidence & Anti-Spoiler Core ----
+  const OFFLINE_HONEST_NOTE = '离线说明：本精读台及离线单文件版内置完整前端题库以支持纯离线使用；「📝 独立检测」防护的是正常作答流程中的意外泄底（译文/精读/解析/题型/查词/历史记录），并非针对浏览器 F12 源码审查的防作弊加密。';
+
+  function currentDeviceId() {
+    return isPhone ? 'phone-web' : 'tablet-huawei';
+  }
+
+  function makeSessionId(prefix = 'rs') {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function fnv1aHex(str) {
+    let h = 0x811c9dc5;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, '0');
+  }
+
+  const passageVersionCache = new Map();
+  function computePassageVersion(p) {
+    if (!p || !p.id) return 'v1:00000000';
+    if (p.version) return String(p.version);
+    if (passageVersionCache.has(p.id)) return passageVersionCache.get(p.id);
+    const body = [
+      p.id,
+      ...(Array.isArray(p.paragraphs) ? p.paragraphs : []),
+      ...(Array.isArray(p.questions) ? p.questions.map(q => `${q.no}:${q.stem || ''}`) : []),
+    ].join('\n');
+    const ver = `v1:${fnv1aHex(body)}`;
+    passageVersionCache.set(p.id, ver);
+    return ver;
+  }
+
+  function createFreshDraft(passageId, examMode = 'independent_test') {
+    const p = passageById(passageId);
+    return {
+      passageId,
+      passageVersion: computePassageVersion(p),
+      sessionId: makeSessionId('rs'),
+      examMode: examMode === 'study' ? 'study' : 'independent_test',
+      startedAt: Date.now(),
+      firstChoiceAt: null,
+      eventSeq: 0,
+      lastEventAt: 0,
+      answers: {},
+      firstAnswers: {},
+      choiceHistory: {},
+      marks: {},
+      userEvidence: {},
+      preSubmitEvents: [],
+      hintsShown: {},
+      submittedAttemptId: null,
+    };
+  }
+
+  function normalizeDraftShape(raw, pid, fallbackExamMode = 'independent_test') {
+    const base = createFreshDraft(pid, raw?.examMode || fallbackExamMode);
+    if (!raw || typeof raw !== 'object') return base;
+    const answers = raw.answers && typeof raw.answers === 'object' ? { ...raw.answers } : {};
+    const firstAnswers = raw.firstAnswers && typeof raw.firstAnswers === 'object' ? { ...raw.firstAnswers } : {};
+    const choiceHistory = {};
+    if (raw.choiceHistory && typeof raw.choiceHistory === 'object') {
+      for (const [k, v] of Object.entries(raw.choiceHistory)) {
+        if (Array.isArray(v)) choiceHistory[k] = v.map(x => ({ ...x }));
+      }
+    }
+    const userEvidence = {};
+    if (raw.userEvidence && typeof raw.userEvidence === 'object') {
+      for (const [k, v] of Object.entries(raw.userEvidence)) {
+        if (Array.isArray(v)) userEvidence[k] = v.map(x => ({ ...x }));
+      }
+    }
+    const preSubmitEvents = Array.isArray(raw.preSubmitEvents) ? raw.preSubmitEvents.map(x => ({ ...x })) : [];
+    const maxSeqFromEvents = preSubmitEvents.reduce((m, e) => Math.max(m, Number(e?.seq || 0)), 0);
+    let maxSeqFromHist = 0;
+    for (const arr of Object.values(choiceHistory)) {
+      for (const item of arr) maxSeqFromHist = Math.max(maxSeqFromHist, Number(item?.seq || 0));
+    }
+    const eventSeq = Math.max(Number(raw.eventSeq || 0), maxSeqFromEvents, maxSeqFromHist);
+    return {
+      passageId: pid,
+      passageVersion: raw.passageVersion || base.passageVersion,
+      sessionId: raw.sessionId || base.sessionId,
+      examMode: raw.examMode === 'study' ? 'study' : (fallbackExamMode === 'study' ? 'study' : 'independent_test'),
+      startedAt: Number(raw.startedAt || base.startedAt),
+      firstChoiceAt: raw.firstChoiceAt ? Number(raw.firstChoiceAt) : null,
+      eventSeq,
+      lastEventAt: Number(raw.lastEventAt || 0),
+      answers,
+      firstAnswers,
+      choiceHistory,
+      marks: raw.marks && typeof raw.marks === 'object' ? { ...raw.marks } : {},
+      userEvidence,
+      preSubmitEvents,
+      hintsShown: raw.hintsShown && typeof raw.hintsShown === 'object' ? { ...raw.hintsShown } : {},
+      submittedAttemptId: raw.submittedAttemptId || null,
+    };
+  }
+
+  function activeLockedPassageIds() {
+    const locked = new Set();
+    if (activeSet && !activeSet.submitted && Array.isArray(activeSet.passageIds)) {
+      for (const pid of activeSet.passageIds) locked.add(pid);
+    }
+    if (activeDraft && !activeDraft.submittedAttemptId && activeDraft.passageId) {
+      locked.add(activeDraft.passageId);
+    }
+    return locked;
+  }
+
+  function isPassageLocked(pid) {
+    return Boolean(pid && activeLockedPassageIds().has(pid));
+  }
+
+  function currentExamMode() {
+    if (activeSet) return activeSet.examMode === 'study' ? 'study' : 'independent_test';
+    return activeDraft?.examMode === 'study' ? 'study' : 'independent_test';
+  }
+
+  function isIndependentPreSubmit() {
+    return Boolean(!currentAttempt() && currentExamMode() === 'independent_test');
+  }
+
+  function nextDraftEventMeta(draft) {
+    draft.eventSeq = Number(draft.eventSeq || 0) + 1;
+    const at = Math.max(Date.now(), Number(draft.lastEventAt || 0));
+    draft.lastEventAt = at;
+    return { at, seq: draft.eventSeq };
+  }
+
+  function recordPreSubmitEvent(draft, type, target = '', extra = null) {
+    if (!draft || currentAttempt()) return null;
+    const { at, seq } = nextDraftEventMeta(draft);
+    const ev = {
+      type: String(type || 'event'),
+      target: String(target || ''),
+      ...(extra && typeof extra === 'object' ? extra : {}),
+      phase: 'before_submit',
+      at,
+      seq,
+    };
+    draft.preSubmitEvents ||= [];
+    if (draft.preSubmitEvents.length < 500) draft.preSubmitEvents.push(ev);
+    saveReadingDraft();
+    return ev;
+  }
+
+  function recordPostSubmitEvent(attempt, type, target = '', extra = null) {
+    if (!attempt) return null;
+    attempt.postSubmitEvents ||= [];
+    const lastEv = attempt.postSubmitEvents[attempt.postSubmitEvents.length - 1];
+    const baseSeq = Math.max(
+      Number(attempt.eventSeq || 0),
+      Number(lastEv?.seq || 0),
+      ...(Array.isArray(attempt.preSubmitEvents) ? attempt.preSubmitEvents.map(e => Number(e?.seq || 0)) : [0])
+    );
+    const seq = baseSeq + 1;
+    attempt.eventSeq = seq;
+    const floorAt = Math.max(Number(attempt.submittedAt || 0), Number(lastEv?.at || 0));
+    const at = Math.max(Date.now(), floorAt);
+    const ev = {
+      type: String(type || 'event'),
+      target: String(target || ''),
+      ...(extra && typeof extra === 'object' ? extra : {}),
+      phase: 'after_submit',
+      at,
+      seq,
+    };
+    if (attempt.postSubmitEvents.length < 500) attempt.postSubmitEvents.push(ev);
+    attempt.updatedAt = at;
+    saveState();
+    markDirty('reading-post-event');
+    return ev;
+  }
+
+  // ---- Vocabulary Question Target Word Detector (Anti-Spoiler Category 1) ----
+  const STOP_EN = new Set([
+    'the', 'and', 'for', 'that', 'this', 'with', 'from', 'into', 'onto', 'over', 'under', 'about',
+    'more', 'most', 'some', 'such', 'than', 'then', 'they', 'them', 'their', 'there', 'these', 'those',
+    'have', 'has', 'had', 'been', 'being', 'were', 'was', 'are', 'not', 'but', 'can', 'will', 'would',
+    'could', 'should', 'may', 'might', 'must', 'what', 'which', 'who', 'whom', 'when', 'where', 'why',
+    'how', 'one', 'two', 'all', 'any', 'both', 'each', 'few', 'many', 'much', 'own', 'same', 'very',
+    'just', 'only', 'also', 'out', 'off', 'up', 'down', 'back', 'people', 'word', 'phrase', 'term',
+    'expression', 'sentence', 'paragraph', 'line', 'para', 'author', 'mean', 'means', 'meaning',
+    'probably', 'closest', 'refers', 'refer', 'most', 'likely',
+  ]);
+
+  function stemVariants(rawToken) {
+    const clean = SyncModel.normWord(rawToken).replace(/^[^a-z]+|[^a-z]+$/g, '');
+    const out = new Set();
+    if (!clean) return out;
+    out.add(clean);
+    if (clean.length >= 4) {
+      if (clean.endsWith('ing') && clean.length > 5) {
+        out.add(clean.slice(0, -3));
+        out.add(clean.slice(0, -3) + 'e');
+      }
+      if (clean.endsWith('ied') && clean.length > 4) out.add(clean.slice(0, -3) + 'y');
+      if (clean.endsWith('ed') && clean.length > 4) {
+        out.add(clean.slice(0, -2));
+        out.add(clean.slice(0, -1));
+      }
+      if (clean.endsWith('es') && clean.length > 4) out.add(clean.slice(0, -2));
+      if (clean.endsWith('s') && clean.length > 3) out.add(clean.slice(0, -1));
+    }
+    if (typeof WordLookup !== 'undefined' && typeof wordByKey !== 'undefined') {
+      try {
+        const hits = WordLookup.forms(clean, wordByKey, splitGloss);
+        for (const h of hits) {
+          if (h?.word) out.add(SyncModel.normWord(h.word));
+        }
+      } catch {}
+    }
+    return out;
+  }
+
+  const vocabTargetCache = new Map();
+  function getVocabTargetInfo(p) {
+    if (!p || !p.id) return { phrases: new Set(), tokens: new Set() };
+    if (vocabTargetCache.has(p.id)) return vocabTargetCache.get(p.id);
+    const phrases = new Set();
+    const tokens = new Set();
+    for (const q of (p.questions || [])) {
+      const stem = String(q.stem || '');
+      const isVocabQ = q.type === '词义题' || /closest in meaning|most probably mean|probably mean|mean by|refer(?:s)? to/i.test(stem);
+      if (!isVocabQ) continue;
+      const quotedRe = /["“”'‘’]([^"“”'‘’]{2,80})["“”'‘’]/g;
+      let m;
+      let foundQuoted = false;
+      while ((m = quotedRe.exec(stem)) !== null) {
+        foundQuoted = true;
+        const phrase = SyncModel.normWord(m[1]).replace(/^[^a-z]+|[^a-z]+$/g, '');
+        if (phrase) phrases.add(phrase);
+        const parts = phrase.split(/[^a-z-]+/).filter(Boolean);
+        for (const tok of parts) {
+          if (tok.length >= 3 && !STOP_EN.has(tok)) {
+            for (const v of stemVariants(tok)) tokens.add(v);
+            if (tok.includes('-')) {
+              for (const sub of tok.split('-')) {
+                if (sub.length >= 3 && !STOP_EN.has(sub)) {
+                  for (const v of stemVariants(sub)) tokens.add(v);
+                }
+              }
+            }
+          }
+        }
+      }
+      if (!foundQuoted) {
+        const byMatch = /mean by\s+([A-Za-z][A-Za-z\s'-]{2,40}?)(?:\s*\(|\?|$)/i.exec(stem);
+        if (byMatch) {
+          const phrase = SyncModel.normWord(byMatch[1]);
+          if (phrase) phrases.add(phrase);
+          for (const tok of phrase.split(/[^a-z-]+/)) {
+            if (tok.length >= 3 && !STOP_EN.has(tok)) {
+              for (const v of stemVariants(tok)) tokens.add(v);
+            }
+          }
+        }
+      }
+    }
+    const info = { phrases, tokens };
+    vocabTargetCache.set(p.id, info);
+    return info;
+  }
+
+  function isVocabTargetWord(p, rawWord) {
+    if (!p || !rawWord) return false;
+    const info = getVocabTargetInfo(p);
+    if (!info.phrases.size && !info.tokens.size) return false;
+    const clean = SyncModel.normWord(rawWord).replace(/^[^a-z]+|[^a-z]+$/g, '');
+    if (!clean) return false;
+    if (info.phrases.has(clean)) return true;
+    for (const ph of info.phrases) {
+      if (ph.length >= 4 && (clean.includes(ph) || ph.includes(clean)) && clean.length >= 4) return true;
+    }
+    for (const tok of clean.split(/[^a-z-]+/).filter(Boolean)) {
+      if (tok.length < 3 || STOP_EN.has(tok)) continue;
+      for (const v of stemVariants(tok)) {
+        if (info.tokens.has(v)) return true;
+      }
+    }
+    return false;
+  }
+
+  function isWordShieldedByLockedPassages(word, itemPassageId = '') {
+    const locked = activeLockedPassageIds();
+    if (!locked.size) return false;
+    if (itemPassageId && locked.has(itemPassageId)) return true;
+    for (const pid of locked) {
+      const p = passageById(pid);
+      if (p && isVocabTargetWord(p, word)) return true;
+    }
+    return false;
+  }
+
+  function isLookupBlockedNow(rawWord = '') {
+    if (view !== 'studio' || currentAttempt()) return { blocked: false, reason: '' };
+    if (currentExamMode() === 'independent_test') {
+      return { blocked: true, reason: 'independent_test' };
+    }
+    const p = passageById(currentPassageId);
+    if (p && rawWord && isVocabTargetWord(p, rawWord)) {
+      return { blocked: true, reason: 'vocab_question_target' };
+    }
+    return { blocked: false, reason: '' };
+  }
+
+  // ---- Sentence Splitting (Aligned 1:1 with kaoyan-intensive sids when available) ----
+  const ABBREV_END_RE = /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Mt|No|Nos|Fig|Figs|Vol|Ch|Sec|Para|Gov|Sen|Rep|Gen|Col|Lt|Inc|Ltd|Corp|Co|Dept|Est|Jan|Feb|Mar|Apr|Aug|Sept|Sep|Oct|Nov|Dec|U\.S|U\.K|E\.U|e\.g|i\.e|vs|etc|al|cf)\.\s*$/i;
+  const sentenceCache = new Map();
+
+  function splitParagraphSentences(p, paraIdx) {
+    const paraNo = paraIdx + 1;
+    const rawText = String(p?.paragraphs?.[paraIdx] || '');
+    const cacheKey = `${p?.id || 'x'}:${paraIdx}:${rawText.length}`;
+    if (sentenceCache.has(cacheKey)) return sentenceCache.get(cacheKey);
+
+    const intPara = intensiveFor(p?.id)?.paragraphs?.[paraIdx];
+    if (intPara && Array.isArray(intPara.sentences) && intPara.sentences.length) {
+      const out = [];
+      let cursor = 0;
+      for (let i = 0; i < intPara.sentences.length; i++) {
+        const s = intPara.sentences[i];
+        const sText = String(s.en || '');
+        let start = rawText.indexOf(sText, cursor);
+        if (start < 0) start = cursor;
+        const end = start + sText.length;
+        cursor = end;
+        out.push({
+          paraNo,
+          sid: s.sid || `P${paraNo}S${i + 1}`,
+          text: sText,
+          startOffset: start,
+          endOffset: end,
+        });
+      }
+      sentenceCache.set(cacheKey, out);
+      return out;
+    }
+
+    // General abbreviation-aware English sentence splitter
+    const out = [];
+    const n = rawText.length;
+    let start = 0;
+    while (start < n && /\s/.test(rawText[start])) start++;
+    let i = start;
+    while (i < n) {
+      const ch = rawText[i];
+      if (ch === '.' || ch === '!' || ch === '?') {
+        // Consume repeated punctuation and closing quotes/brackets
+        let j = i + 1;
+        while (j < n && /[.!?]/.test(rawText[j])) j++;
+        while (j < n && /["”'’)\]]/.test(rawText[j])) j++;
+        // Check decimal number (e.g. 3.5)
+        const isDecimal = ch === '.' && i > 0 && /\d/.test(rawText[i - 1]) && i + 1 < n && /\d/.test(rawText[i + 1]);
+        const piece = rawText.slice(start, j);
+        const isAbbrev = ch === '.' && ABBREV_END_RE.test(piece);
+        // Must be end of text OR followed by whitespace + sentence start (capital/quote/digit)
+        let k = j;
+        while (k < n && /\s/.test(rawText[k])) k++;
+        const atEnd = k >= n;
+        const nextStartsSentence = !atEnd && k > j && /[A-Z0-9"“'‘(\[]/.test(rawText[k]);
+        if (!isDecimal && !isAbbrev && (atEnd || nextStartsSentence)) {
+          const sentText = rawText.slice(start, j);
+          if (sentText.trim()) {
+            out.push({
+              paraNo,
+              sid: `P${paraNo}S${out.length + 1}`,
+              text: sentText,
+              startOffset: start,
+              endOffset: j,
+            });
+          }
+          start = k;
+          i = k;
+          continue;
+        }
+      }
+      i++;
+    }
+    if (start < n) {
+      const tail = rawText.slice(start).trimEnd();
+      if (tail.trim()) {
+        out.push({
+          paraNo,
+          sid: `P${paraNo}S${out.length + 1}`,
+          text: tail,
+          startOffset: start,
+          endOffset: start + tail.length,
+        });
+      }
+    }
+    if (!out.length && rawText.trim()) {
+      out.push({ paraNo, sid: `P${paraNo}S1`, text: rawText, startOffset: 0, endOffset: rawText.length });
+    }
+    sentenceCache.set(cacheKey, out);
+    return out;
+  }
+
+  function normEvidenceStr(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function contentKeywords(s) {
+    return new Set(
+      normEvidenceStr(s)
+        .split(' ')
+        .filter(w => w.length >= 4 && !STOP_EN.has(w))
+    );
+  }
+
+  function evaluateUserEvidence(p, q, iq, userEvidenceList) {
+    const list = Array.isArray(userEvidenceList) ? userEvidenceList.filter(Boolean) : [];
+    const officialPara = Number(iq?.evidencePara || q?.evidencePara || 0);
+    const officialSids = new Set();
+    if (iq?.evidenceSent) officialSids.add(String(iq.evidenceSent));
+    const intPack = intensiveFor(p?.id);
+    if (intPack && Array.isArray(intPack.paragraphs)) {
+      for (const pr of intPack.paragraphs) {
+        for (const s of (pr.sentences || [])) {
+          for (const qr of (s.qRefs || [])) {
+            if (Number(qr.qNo) === Number(q.no) || (q.examNo && Number(qr.examNo) === Number(q.examNo))) {
+              if (s.sid) officialSids.add(String(s.sid));
+            }
+          }
+        }
+      }
+    }
+    const officialQuote = String(iq?.evidenceQuote || q?.evidenceQuote || '');
+    const offNorm = normEvidenceStr(officialQuote);
+    const offKeys = contentKeywords(officialQuote);
+
+    if (!list.length) {
+      return { status: 'none', reason: '', officialPara, officialSids: [...officialSids] };
+    }
+
+    let bestRank = 0; // 3=matched, 2=partial, 1=mismatch
+    let bestReason = '标记位置与官方定位段不一致';
+    for (const ev of list) {
+      const sid = String(ev.sid || '');
+      const evPara = Number(ev.paraNo || 0);
+      const evNorm = normEvidenceStr(ev.quote || '');
+      const evKeys = contentKeywords(ev.quote || '');
+
+      // 1. Exact sentence SID intersection (including equivalent qRefs sentences)
+      if (sid && officialSids.has(sid)) {
+        bestRank = 3;
+        bestReason = `命中官方证据句 ${sid}`;
+        break;
+      }
+      // 2. Quote substring / containment overlap
+      if (evNorm.length >= 16 && offNorm.length >= 16 && (offNorm.includes(evNorm) || evNorm.includes(offNorm))) {
+        bestRank = 3;
+        bestReason = '命中核心证据句';
+        break;
+      }
+      // 3. Core content keyword overlap (equivalent evidence, non-rigid)
+      let overlap = 0;
+      for (const k of evKeys) if (offKeys.has(k)) overlap++;
+      const minKeyCnt = Math.min(evKeys.size, offKeys.size);
+      if (overlap >= 3 || (minKeyCnt >= 2 && overlap / minKeyCnt >= 0.4)) {
+        bestRank = 3;
+        bestReason = '核心关键词与官方证据等价匹配';
+        break;
+      }
+      // 4. Same paragraph match (full match for non-intensive if partial overlap, else partial)
+      if (officialPara > 0 && evPara === officialPara) {
+        if (officialSids.size === 0 && (overlap >= 2 || offKeys.size <= 3)) {
+          bestRank = 3;
+          bestReason = `定位第 [${officialPara}] 段且与核心词吻合`;
+          break;
+        }
+        if (bestRank < 2) {
+          bestRank = 2;
+          bestReason = `定位第 [${officialPara}] 段方向一致`;
+        }
+      } else if (bestRank < 1) {
+        bestRank = 1;
+        bestReason = `标记位于第 [${evPara || '?'}] 段，官方定位在第 [${officialPara || '?'}] 段`;
+      }
+    }
+
+    const status = bestRank === 3 ? 'matched' : bestRank === 2 ? 'partial' : 'mismatch';
+    return { status, reason: bestReason, officialPara, officialSids: [...officialSids] };
+  }
+
+  function getEvidenceListForQuestion(qNo) {
+    const att = currentAttempt();
+    if (att) {
+      const item = (att.items || []).find(x => Number(x.no) === Number(qNo));
+      return Array.isArray(item?.userEvidence) ? item.userEvidence : [];
+    }
+    const draft = activeDraftForCurrent();
+    return Array.isArray(draft?.userEvidence?.[qNo]) ? draft.userEvidence[qNo] : [];
+  }
+
+  function bindEvidenceForQuestion(qNo, rawEv, toggleIfExact = true) {
+    const p = passageById(currentPassageId);
+    if (!p) return null;
+    const q = p.questions.find(x => Number(x.no) === Number(qNo));
+    if (!q) return null;
+    const att = currentAttempt();
+    const entry = {
+      passageVersion: computePassageVersion(p),
+      paraNo: Number(rawEv.paraNo || 0),
+      sid: String(rawEv.sid || ''),
+      quote: String(rawEv.quote || '').replace(/\s+/g, ' ').trim().slice(0, 320),
+      startOffset: Math.max(0, Number(rawEv.startOffset || 0)),
+      endOffset: Math.max(0, Number(rawEv.endOffset || 0)),
+      phase: att ? 'after_submit' : 'before_submit',
+      at: Date.now(),
+    };
+    if (!entry.quote) return null;
+
+    if (att) {
+      const item = (att.items || []).find(x => Number(x.no) === Number(q.no));
+      if (!item) return null;
+      item.userEvidence = Array.isArray(item.userEvidence) ? item.userEvidence : [];
+      const dupIdx = item.userEvidence.findIndex(x =>
+        x.sid === entry.sid && x.startOffset === entry.startOffset && x.endOffset === entry.endOffset && x.quote === entry.quote
+      );
+      if (dupIdx >= 0 && toggleIfExact) {
+        item.userEvidence.splice(dupIdx, 1);
+        item.evidenceMatch = evaluateUserEvidence(p, q, intensiveQuestionFor(p.id, q.no), item.userEvidence);
+        att.updatedAt = Date.now();
+        saveState();
+        markDirty('reading-evidence-post');
+        return { action: 'removed', entry };
+      }
+      if (dupIdx < 0) {
+        item.userEvidence.push(entry);
+        item.evidenceMatch = evaluateUserEvidence(p, q, intensiveQuestionFor(p.id, q.no), item.userEvidence);
+        recordPostSubmitEvent(att, 'evidence_bind_post', `Q${q.no}:${entry.sid || 'P' + entry.paraNo}`, { paraNo: entry.paraNo, sid: entry.sid });
+        return { action: 'added', entry };
+      }
+      return { action: 'exists', entry };
+    }
+
+    const draft = activeDraftForCurrent();
+    if (!draft) return null;
+    draft.userEvidence ||= {};
+    const list = (draft.userEvidence[q.no] ||= []);
+    const dupIdx = list.findIndex(x =>
+      x.sid === entry.sid && x.startOffset === entry.startOffset && x.endOffset === entry.endOffset && x.quote === entry.quote
+    );
+    if (dupIdx >= 0 && toggleIfExact) {
+      list.splice(dupIdx, 1);
+      saveReadingDraft();
+      return { action: 'removed', entry };
+    }
+    if (dupIdx < 0) {
+      list.push(entry);
+      saveReadingDraft();
+      return { action: 'added', entry };
+    }
+    return { action: 'exists', entry };
+  }
+
+  function removeEvidenceForQuestion(qNo, idx) {
+    const p = passageById(currentPassageId);
+    if (!p) return;
+    const q = p.questions.find(x => Number(x.no) === Number(qNo));
+    if (!q) return;
+    const att = currentAttempt();
+    if (att) {
+      const item = (att.items || []).find(x => Number(x.no) === Number(q.no));
+      if (item && Array.isArray(item.userEvidence) && idx >= 0 && idx < item.userEvidence.length) {
+        item.userEvidence.splice(idx, 1);
+        item.evidenceMatch = evaluateUserEvidence(p, q, intensiveQuestionFor(p.id, q.no), item.userEvidence);
+        att.updatedAt = Date.now();
+        saveState();
+        markDirty('reading-evidence-remove');
+      }
+      return;
+    }
+    const draft = activeDraftForCurrent();
+    const list = draft?.userEvidence?.[q.no];
+    if (Array.isArray(list) && idx >= 0 && idx < list.length) {
+      list.splice(idx, 1);
+      saveReadingDraft();
+    }
   }
 
   // ---- Derive Structured Exam Sets (2+ passages sharing an examSet) ----
@@ -462,24 +1077,34 @@
       if (saved.activeSet && !saved.activeSet.submitted && Array.isArray(saved.activeSet.passageIds)) {
         const validIds = saved.activeSet.passageIds.filter(id => passageById(id));
         if (validIds.length) {
+          const setExamMode = saved.activeSet.examMode === 'study' ? 'study' : 'independent_test';
+          const drafts = {};
+          for (const pid of validIds) {
+            drafts[pid] = normalizeDraftShape(saved.activeSet.drafts?.[pid], pid, setExamMode);
+            drafts[pid].submittedAttemptId = null;
+          }
           activeSet = {
             ...saved.activeSet,
+            sessionId: saved.activeSet.sessionId || makeSessionId('set'),
+            examMode: setExamMode,
             passageIds: validIds,
             activeIndex: Math.max(0, Math.min(Number(saved.activeSet.activeIndex || 0), validIds.length - 1)),
+            drafts,
+            submittedIds: {},
+            submitted: false,
           };
+          activeDraft = null;
           currentPassageId = validIds[activeSet.activeIndex];
+          resetReviewUiState();
           return Boolean(saved.inStudio);
         }
       }
       if (saved.activeDraft && !saved.activeDraft.submittedAttemptId && passageById(saved.activeDraft.passageId)) {
-        activeDraft = {
-          passageId: saved.activeDraft.passageId,
-          startedAt: saved.activeDraft.startedAt || Date.now(),
-          answers: saved.activeDraft.answers || {},
-          marks: saved.activeDraft.marks || {},
-          submittedAttemptId: null,
-        };
+        activeDraft = normalizeDraftShape(saved.activeDraft, saved.activeDraft.passageId, saved.activeDraft.examMode || 'independent_test');
+        activeDraft.submittedAttemptId = null;
+        activeSet = null;
         currentPassageId = activeDraft.passageId;
+        resetReviewUiState();
         return Boolean(saved.inStudio);
       }
     } catch {}
@@ -517,7 +1142,7 @@
 
   function computeListeningSummary(attempts = state.listening.attempts) {
     const list = Array.isArray(attempts) ? attempts : [];
-    const base = SyncModel.listeningSummary(list);
+    const base = SyncModel.listeningSummary(list, { suspectedDuplicates: state.suspectedDuplicates });
     const sets = allListeningSets();
     const totalBankSections = sets.reduce((n, s) => n + (s.sections?.length || 0), 0);
     const totalSets = sets.length;
@@ -687,7 +1312,8 @@
     if (vBadge) vBadge.textContent = String(activeQueue().length);
     const mBadge = document.getElementById('mistake-badge');
     if (mBadge) {
-      const activeReading = collectMistakeEntries().filter(x => !x.mastered).length;
+      const lockedIds = activeLockedPassageIds();
+      const activeReading = collectMistakeEntries().filter(x => !x.mastered && !lockedIds.has(x.passage.id)).length;
       const activeListening = collectListeningMistakeEntries().filter(x => !x.mastered).length;
       mBadge.textContent = String(activeReading + activeListening);
     }
@@ -718,6 +1344,24 @@
     return String(raw || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
   }
 
+  function syncTimeoutMs() {
+    const custom = Number(window.__READING_SYNC_TIMEOUT_MS__);
+    return Number.isFinite(custom) && custom >= 100 ? custom : 12000;
+  }
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = syncTimeoutMs()) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timer = null;
+    if (controller) {
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+    }
+    try {
+      return await fetch(url, controller ? { ...options, signal: controller.signal } : options);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function syncWithGitHub(optsOrRetry = false) {
     const opts = typeof optsOrRetry === 'object' && optsOrRetry !== null
       ? optsOrRetry
@@ -740,7 +1384,14 @@
       }
       return;
     }
-    if (silent && navigator.onLine === false) return;
+    if (navigator.onLine === false) {
+      if (!silent) {
+        syncLastErrorMsg = '当前处于离线状态，本地学习记录已安全保存，联网后可继续同步';
+        toast(syncLastErrorMsg);
+        renderKeepScroll();
+      }
+      return;
+    }
 
     const dirtySnapshot = ghConfig.dirtyAt || 0;
     syncing = true;
@@ -755,29 +1406,56 @@
         Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
       };
-      const getRes = await fetch(url, { headers, cache: 'no-store' });
+      const getRes = await fetchWithTimeout(url, { headers, cache: 'no-store' });
       let remote = {};
       let sha = '';
       if (getRes.status === 200) {
-        const meta = await getRes.json();
-        sha = meta.sha || '';
-        let rawB64 = (meta.content || '').replace(/\s+/g, '');
+        let meta;
+        try {
+          meta = await getRes.json();
+        } catch {
+          throw new Error('云端同步元数据损坏（JSON 解析失败），已中止写入以保护数据');
+        }
+        if (!meta || typeof meta !== 'object' || Array.isArray(meta) || typeof meta.sha !== 'string' || !meta.sha.trim()) {
+          throw new Error('云端同步响应格式异常（缺少合法 sha），已中止写入以保护数据');
+        }
+        sha = meta.sha.trim();
+        let rawB64 = typeof meta.content === 'string' ? meta.content.replace(/\s+/g, '') : '';
         // GitHub Contents API omits `content` when file exceeds 1 MB — fall back to Git Blobs API
         if (!rawB64 && sha) {
-          const blobRes = await fetch(`https://api.github.com/repos/${repo}/git/blobs/${sha}`, { headers, cache: 'no-store' });
+          const blobRes = await fetchWithTimeout(`https://api.github.com/repos/${repo}/git/blobs/${sha}`, { headers, cache: 'no-store' });
           if (blobRes.status === 401 || blobRes.status === 403 || blobRes.status === 429) {
             const e = new Error(blobRes.status === 401 ? 'GitHub Token 已失效（HTTP 401），请更新 PAT' : `GitHub 权限不足或触发限流（HTTP ${blobRes.status}），请检查同步配置`);
             e.httpStatus = blobRes.status;
             throw e;
           }
-          if (!blobRes.ok) throw new Error(`拉取大文件 Blob 失败（HTTP ${blobRes.status}）`);
-          const blobData = await blobRes.json();
-          rawB64 = (blobData.content || '').replace(/\s+/g, '');
+          if (!blobRes.ok) {
+            const e = new Error(`拉取大文件 Blob 失败（HTTP ${blobRes.status}）`);
+            e.httpStatus = blobRes.status;
+            throw e;
+          }
+          let blobData;
+          try {
+            blobData = await blobRes.json();
+          } catch {
+            throw new Error('云端大文件 Blob 响应损坏，已中止写入以保护数据');
+          }
+          rawB64 = typeof blobData?.content === 'string' ? blobData.content.replace(/\s+/g, '') : '';
         }
-        if (rawB64) {
-          remote = JSON.parse(fromBase64Utf8(rawB64));
-          pulledFresh = true;
+        if (!rawB64) {
+          throw new Error('云端同步文件返回空内容，已中止写入以防覆盖远端记录');
         }
+        let parsedRemote;
+        try {
+          parsedRemote = JSON.parse(fromBase64Utf8(rawB64));
+        } catch {
+          throw new Error('云端同步 JSON 内容损坏（Base64/JSON 解析失败），已中止同步以保护数据');
+        }
+        if (!parsedRemote || typeof parsedRemote !== 'object' || Array.isArray(parsedRemote)) {
+          throw new Error('云端同步根对象格式非法，已中止同步以保护数据');
+        }
+        remote = parsedRemote;
+        pulledFresh = true;
       } else if (getRes.status !== 404) {
         const e = new Error(
           getRes.status === 401 ? 'GitHub Token 已失效（HTTP 401），请到「学情与同步」更新 PAT'
@@ -792,11 +1470,12 @@
       const localBundle = {
         syncVersion: 1,
         updatedAt: Date.now(),
-        devices: { [isPhone ? 'phone-web-listening' : 'tablet-huawei']: Date.now() },
+        devices: { [currentDeviceId()]: Date.now() },
         profile: state.profile,
         vocab: state.vocab,
         reading: state.reading,
         listening: state.listening,
+        suspectedDuplicates: Array.isArray(state.suspectedDuplicates) ? state.suspectedDuplicates : [],
         ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}),
       };
       const merged = SyncModel.mergeBundles(localBundle, remote);
@@ -804,6 +1483,7 @@
       state.vocab = merged.vocab;
       state.reading = Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, merged.reading);
       state.listening = Object.assign({ attempts: [] }, merged.listening);
+      state.suspectedDuplicates = Array.isArray(merged.suspectedDuplicates) ? merged.suspectedDuplicates : [];
       state.examLiveBrief = merged.examLiveBrief || null;
       saveState();
 
@@ -812,6 +1492,7 @@
         ghConfig.path = path;
         if (pulledFresh) ghConfig.lastSyncAt = Math.max(ghConfig.lastSyncAt || 0, Date.now());
         syncAuthErrorMsg = '';
+        syncLastErrorMsg = '';
         authWarnShown = false;
         saveGh();
       } else {
@@ -820,7 +1501,7 @@
           content: toBase64Utf8(JSON.stringify(merged)),
         };
         if (sha) putBody.sha = sha;
-        const putRes = await fetch(url, {
+        const putRes = await fetchWithTimeout(url, {
           method: 'PUT',
           headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify(putBody),
@@ -835,8 +1516,9 @@
           const e = new Error(
             putRes.status === 401 ? 'GitHub Token 已失效（HTTP 401），请到「学情与同步」更新 PAT'
             : putRes.status === 403 ? 'GitHub 权限不足或触发限流（HTTP 403），请确认 Token 具备 Contents 读写权限'
+            : putRes.status === 409 ? '云端同步并发冲突（HTTP 409 重试已达上限），本地记录已安全保留，请稍后重试'
             : putRes.status === 429 ? 'GitHub API 触发限流（HTTP 429），请稍后重试'
-            : `上传失败（HTTP ${putRes.status}），请确认 Token 具备 Contents 读写权限`
+            : `上传失败（HTTP ${putRes.status}），本地记录已安全保留，请稍后重试`
           );
           e.httpStatus = putRes.status;
           throw e;
@@ -847,6 +1529,7 @@
         if ((ghConfig.dirtyAt || 0) <= dirtySnapshot) ghConfig.dirtyAt = 0;
         else shouldRetryAfter = true;
         syncAuthErrorMsg = '';
+        syncLastErrorMsg = '';
         authWarnShown = false;
         saveGh();
         const cardCount = Object.keys(state.vocab.cards || {}).length;
@@ -856,15 +1539,20 @@
       }
     } catch (err) {
       const code = err?.httpStatus;
+      const isTimeout = err?.name === 'AbortError';
       const isAuthOrLimit = code === 401 || code === 403 || code === 429;
+      const msg = isTimeout
+        ? 'GitHub 同步请求超时，本地记录已安全保留，请稍后重试'
+        : (err?.message || 'GitHub 同步失败，本地记录已安全保留，请检查网络');
+      syncLastErrorMsg = msg;
       if (isAuthOrLimit) {
-        syncAuthErrorMsg = err.message || `GitHub 同步认证或限流异常（HTTP ${code}）`;
+        syncAuthErrorMsg = msg;
         if (!silent || !authWarnShown) {
           authWarnShown = true;
           toast(syncAuthErrorMsg);
         }
       } else if (!silent) {
-        toast(err.message || 'GitHub 同步失败，请检查网络');
+        toast(msg);
       }
     } finally {
       if (!handled409Retry) {
@@ -1122,9 +1810,22 @@
   }
 
   function openWordPop(rawWord, sentence) {
+    const guard = isLookupBlockedNow(rawWord);
+    if (guard.blocked) {
+      closeAndClearWordPop();
+      toast(guard.reason === 'vocab_question_target'
+        ? '🔒 本词为词义题考查目标词，交卷前不展示释义，请结合上下文推断'
+        : '🔒 当前为「独立检测」模式：交卷前禁用查词，如需边查边学可切至「📖 学习模式」');
+      return;
+    }
     const res = lookupToken(rawWord);
     if (!res) return;
     const { entry, lemmaNote } = res;
+    if (view === 'studio') {
+      const att = currentAttempt();
+      if (att) recordPostSubmitEvent(att, 'word_lookup', entry.word, { raw: String(rawWord || '').slice(0, 60) });
+      else recordPreSubmitEvent(activeDraftForCurrent(), 'word_lookup', entry.word, { raw: String(rawWord || '').slice(0, 60) });
+    }
     activePopWord = { entry, sentence };
     document.getElementById('pop-word').textContent = entry.word;
     const ipaParts = [];
@@ -1248,8 +1949,20 @@
 
   // ---- Vocab Queue Modal (Add / Edit / Pre-filled Selected Phrase) ----
   function openVocabModal(editKey = null, prefill = null) {
-    editingVocabKey = editKey;
+    if (view === 'studio' && isIndependentPreSubmit()) {
+      toast('🔒 当前为「独立检测」模式：交卷前禁用查词与收词弹窗，交卷后自动解锁');
+      return;
+    }
     const existing = editKey ? activeQueue().find(x => SyncModel.normWord(x.word) === editKey) : null;
+    if (existing && isWordShieldedByLockedPassages(existing.word, existing.passageId)) {
+      toast('🔒 该词条关联正在检测作答的篇目，交卷后恢复编辑与查看');
+      return;
+    }
+    if (prefill?.word && view === 'studio' && !currentAttempt() && isWordShieldedByLockedPassages(prefill.word, currentPassageId || '')) {
+      toast('🔒 本词涉及词义题目标词，交卷前不打开词典收词弹窗');
+      return;
+    }
+    editingVocabKey = editKey;
     document.getElementById('vm-title').textContent = existing
       ? `编辑生词：${existing.word}`
       : (prefill ? '收藏划选短语 / 记笔记' : '手动添加生词 / 写作短句');
@@ -1313,30 +2026,44 @@
   function startPassage(id, locatePara = null) {
     const p = passageById(id);
     if (!p) return;
+    // Category 4 / 2 guard: if an unsubmitted exam set contains this passage, jump back into that set rather than leaking prior attempt!
+    if (activeSet && !activeSet.submitted && activeSet.passageIds.includes(id)) {
+      activeSet.activeIndex = activeSet.passageIds.indexOf(id);
+      currentPassageId = id;
+      resetReviewUiState();
+      setView('studio');
+      saveReadingDraft();
+      return;
+    }
+    // Category 2 guard: if THIS passage already has an active unsubmitted draft (e.g. mid re-attempt), NEVER overwrite it with historical attempt!
+    if (activeDraft && activeDraft.passageId === id && !activeDraft.submittedAttemptId) {
+      activeSet = null;
+      currentPassageId = id;
+      resetReviewUiState();
+      setView('studio');
+      saveReadingDraft();
+      return;
+    }
+
     activeSet = null; // Leave exam set mode when opening standalone passage
     currentPassageId = id;
-    showTranslations = false;
-    showStudyPack = false;
-    showIntensiveMode = false;
-    intensiveView = 'all';
-    activeEvidenceSid = null;
+    resetReviewUiState();
     const prev = attemptsFor(id)[0];
-    if (!prev && activeDraft && activeDraft.passageId === id && !activeDraft.submittedAttemptId) {
-      // Preserve in-progress unsubmitted draft for this passage
-    } else if (prev) {
+    if (prev) {
       activeDraft = {
-        passageId: id,
-        startedAt: Date.now(),
-        answers: Object.fromEntries(prev.items.map(x => [x.no, x.chosen])),
-        marks: Object.fromEntries(prev.items.map(x => [x.no, x.mark || ''])),
+        ...createFreshDraft(id, prev.examMode || 'independent_test'),
+        sessionId: prev.sessionId || makeSessionId('rs'),
+        answers: Object.fromEntries((prev.items || []).map(x => [x.no, x.chosen])),
+        marks: Object.fromEntries((prev.items || []).map(x => [x.no, x.mark || ''])),
         submittedAttemptId: prev.id,
       };
     } else {
-      activeDraft = { passageId: id, startedAt: Date.now(), answers: {}, marks: {}, submittedAttemptId: null };
+      activeDraft = createFreshDraft(id, 'independent_test');
     }
     setView('studio');
     saveReadingDraft();
-    if (locatePara) {
+    // Category 2/3 guard: ONLY allow locatePara highlight when already submitted!
+    if (locatePara && currentAttempt()) {
       requestAnimationFrame(() => highlightEvidencePara(locatePara));
     }
   }
@@ -1345,30 +2072,31 @@
     const validIds = passageIds.filter(id => passageById(id));
     if (!validIds.length) { toast('该套卷暂无可用篇目'); return; }
     const timeLimitMin = validIds.reduce((n, id) => n + (passageById(id)?.timeLimitMin || 15), 0);
+    const setSessionId = makeSessionId('set');
+    const setId = `mock:${setSessionId}`;
     const drafts = {};
-    for (const id of validIds) drafts[id] = { answers: {}, marks: {} };
+    for (const id of validIds) drafts[id] = createFreshDraft(id, 'independent_test');
+    activeDraft = null;
     activeSet = {
-      id: `mock:${Date.now().toString(36)}`,
+      id: setId,
+      sessionId: setSessionId,
       title: setTitle,
       difficulty,
       passageIds: validIds,
       activeIndex: 0,
       startedAt: Date.now(),
       timeLimitMin,
+      examMode: 'independent_test',
       drafts,
       submittedIds: {},
       submitted: false,
       totalSec: 0,
     };
     currentPassageId = validIds[0];
-    showTranslations = false;
-    showStudyPack = false;
-    showIntensiveMode = false;
-    intensiveView = 'all';
-    activeEvidenceSid = null;
+    resetReviewUiState();
     setView('studio');
     saveReadingDraft();
-    toast(`已进入套卷模考：${setTitle}（共 ${validIds.length} 篇，限时 ${timeLimitMin} 分钟）`);
+    toast(`已进入套卷「独立检测」模考：${setTitle}（共 ${validIds.length} 篇，整套交卷后统一解锁解析）`);
   }
 
   function startRandomMock(tier, count, title) {
@@ -1387,21 +2115,17 @@
       return;
     }
     currentPassageId = id;
-    activeDraft = { passageId: id, startedAt: Date.now(), answers: {}, marks: {}, submittedAttemptId: null };
-    showTranslations = false;
-    showStudyPack = false;
-    showIntensiveMode = false;
-    intensiveView = 'all';
-    activeEvidenceSid = null;
-    wordPop.hidden = true;
+    activeDraft = createFreshDraft(id, 'independent_test');
+    resetReviewUiState();
     saveReadingDraft();
     render();
-    toast('已开启新一轮计时作答');
+    toast('已开启新一轮「独立检测」计时作答（首交记录已完整保留）');
   }
 
   function activeDraftForCurrent() {
     if (activeSet) {
       const pid = activeSet.passageIds[activeSet.activeIndex];
+      if (!activeSet.drafts[pid]) activeSet.drafts[pid] = createFreshDraft(pid, activeSet.examMode || 'independent_test');
       return activeSet.drafts[pid];
     }
     return activeDraft;
@@ -1418,17 +2142,89 @@
     return state.reading.attempts.find(a => a.id === activeDraft.submittedAttemptId) || null;
   }
 
-  function gradePassage(p, draft, durationSec, extra = {}) {
-    const now = Date.now();
+  function gradePassage(p, rawDraft, durationSec, extra = {}) {
+    const draft = normalizeDraftShape(rawDraft, p.id, rawDraft?.examMode || 'independent_test');
+    let lastPreAt = 0;
+    for (const ev of (draft.preSubmitEvents || [])) {
+      if (Number(ev?.at || 0) > lastPreAt) lastPreAt = Number(ev.at);
+    }
+    let firstChoiceAt = draft.firstChoiceAt ? Number(draft.firstChoiceAt) : null;
+    for (const arr of Object.values(draft.choiceHistory || {})) {
+      for (const ch of (Array.isArray(arr) ? arr : [])) {
+        const t = Number(ch?.at || 0);
+        if (t > lastPreAt) lastPreAt = t;
+        if (t > 0 && (firstChoiceAt == null || t < firstChoiceAt)) firstChoiceAt = t;
+      }
+    }
+    // Guarantee strict session boundary: preSubmitEvents.at < submittedAt <= postSubmitEvents.at
+    const now = Math.max(Date.now(), lastPreAt ? lastPreAt + 1 : 0);
+    const sessionId = draft.sessionId || makeSessionId('rs');
+    const submissionKey = extra.examSetId
+      ? `read:${extra.examSetId}:${p.id}`
+      : `read:${p.id}:${sessionId}`;
+    const attId = `read:${p.id}:${now.toString(36)}:${Math.random().toString(36).slice(2, 5)}`;
+
+    // Preserve first submit record forever; every redo increments attemptNo even if answers match
+    const prior = attemptsFor(p.id);
+    const isFirstSubmit = prior.length === 0;
+    const attemptNo = prior.length
+      ? Math.max(prior.length, ...prior.map(a => Number(a.attemptNo || 0))) + 1
+      : 1;
+    let firstAttemptId = attId;
+    if (prior.length) {
+      const oldest = prior.reduce((best, cur) => {
+        if (cur.isFirstSubmit && !best.isFirstSubmit) return cur;
+        if (best.isFirstSubmit && !cur.isFirstSubmit) return best;
+        const anA = Number(best.attemptNo || 0);
+        const anB = Number(cur.attemptNo || 0);
+        if (anB === 1 && anA !== 1) return cur;
+        if (anA === 1 && anB !== 1) return best;
+        return Number(cur.submittedAt || 0) < Number(best.submittedAt || 0) ? cur : best;
+      }, prior[0]);
+      firstAttemptId = oldest.firstAttemptId || oldest.attemptId || oldest.id || attId;
+    }
+
     const items = p.questions.map(q => {
-      const chosen = draft.answers[q.no];
+      const chosenRaw = draft.answers[q.no];
+      const chosen = chosenRaw === undefined ? -1 : Number(chosenRaw);
       const correct = chosen === q.answer;
+      const hist = Array.isArray(draft.choiceHistory?.[q.no])
+        ? draft.choiceHistory[q.no].map(h => ({
+            from: h.from === undefined ? null : h.from,
+            to: Number(h.to),
+            at: Number(h.at || now),
+            seq: Number(h.seq || 0),
+          }))
+        : (chosen >= 0 ? [{ from: null, to: chosen, at: firstChoiceAt || now, seq: 1 }] : []);
+      const firstChosen = draft.firstAnswers?.[q.no] !== undefined
+        ? Number(draft.firstAnswers[q.no])
+        : (hist.length ? Number(hist[0].to) : chosen);
+      const changeCount = Math.max(0, hist.length - 1);
+      const userEvidence = Array.isArray(draft.userEvidence?.[q.no])
+        ? draft.userEvidence[q.no].map(ev => ({
+            passageVersion: ev.passageVersion || draft.passageVersion || computePassageVersion(p),
+            paraNo: Number(ev.paraNo || 0),
+            sid: String(ev.sid || ''),
+            quote: String(ev.quote || ''),
+            startOffset: Math.max(0, Number(ev.startOffset || 0)),
+            endOffset: Math.max(0, Number(ev.endOffset || 0)),
+            phase: ev.phase || 'before_submit',
+            at: Number(ev.at || now),
+          }))
+        : [];
+      const iq = intensiveQuestionFor(p.id, q.no);
+      const evidenceMatch = evaluateUserEvidence(p, q, iq, userEvidence);
       return {
         no: q.no,
         type: q.type,
-        chosen: chosen === undefined ? -1 : chosen,
+        firstChosen,
+        chosen,
         answer: q.answer,
         correct,
+        choiceHistory: hist,
+        changeCount,
+        userEvidence,
+        evidenceMatch,
         mark: draft.marks[q.no] || '',
         errorTags: [],
         note: '',
@@ -1436,45 +2232,66 @@
     });
     const score = items.filter(x => x.correct).length;
     return {
-      id: `read:${p.id}:${now.toString(36)}:${Math.random().toString(36).slice(2, 5)}`,
+      id: attId,
+      attemptId: attId,
+      firstAttemptId,
+      attemptNo,
+      isFirstSubmit,
+      sessionId,
+      submissionKey,
       passageId: p.id,
+      passageVersion: draft.passageVersion || computePassageVersion(p),
+      examMode: draft.examMode === 'study' ? 'study' : 'independent_test',
+      device: currentDeviceId(),
       title: p.title,
       difficulty: p.difficulty,
       exam: p.exam,
+      firstChoiceAt,
       submittedAt: now,
       updatedAt: now,
       durationSec,
       score,
       total: items.length,
+      eventSeq: Number(draft.eventSeq || 0),
+      preSubmitEvents: (draft.preSubmitEvents || []).map(ev => ({ ...ev })),
+      postSubmitEvents: [],
       items,
       ...extra,
     };
   }
 
   function submitCurrentPassage() {
+    if (submittingGuard) return;
     if (activeSet) return submitActiveSet();
     const p = passageById(currentPassageId);
-    if (!p || !activeDraft) return;
+    if (!p || !activeDraft || activeDraft.submittedAttemptId) return;
     const unanswered = p.questions.filter(q => activeDraft.answers[q.no] === undefined);
     if (unanswered.length && !confirm(`还有 ${unanswered.length} 题未作答，确定现在交卷吗？`)) return;
-    const durationSec = Math.max(10, Math.round((Date.now() - activeDraft.startedAt) / 1000));
-    const attempt = gradePassage(p, activeDraft, durationSec);
-    state.reading.attempts.unshift(attempt);
-    activeDraft.submittedAttemptId = attempt.id;
-    showReadingGuide = true;
-    clearReadingDraft();
-    saveState();
-    markDirty('reading-submit');
-    wordPop.hidden = true;
-    const hasInt = Boolean(intensiveFor(p.id));
-    toast(hasInt
-      ? `已交卷：${attempt.score} / ${attempt.total}（✨ 已自动解锁「📖 逐句精读模式」）`
-      : `已交卷：${attempt.score} / ${attempt.total}（已生成本篇复盘引导与知识点卡）`);
-    render();
+    submittingGuard = true;
+    try {
+      const durationSec = Math.max(1, Math.round((Date.now() - activeDraft.startedAt) / 1000));
+      const attempt = gradePassage(p, activeDraft, durationSec);
+      state.reading.attempts.unshift(attempt);
+      activeDraft.submittedAttemptId = attempt.id;
+      showReadingGuide = true;
+      evidenceTargetQ = null;
+      clearReadingDraft();
+      saveState();
+      markDirty('reading-submit');
+      closeAndClearWordPop();
+      hideSelBar();
+      const hasInt = Boolean(intensiveFor(p.id));
+      toast(hasInt
+        ? `已交卷（第 ${attempt.attemptNo} 次）：${attempt.score} / ${attempt.total}（✨ 已自动解锁「📖 逐句精读模式」）`
+        : `已交卷（第 ${attempt.attemptNo} 次）：${attempt.score} / ${attempt.total}（已生成本篇复盘引导与知识点卡）`);
+      render();
+    } finally {
+      submittingGuard = false;
+    }
   }
 
   function submitActiveSet() {
-    if (!activeSet || activeSet.submitted) return;
+    if (submittingGuard || !activeSet || activeSet.submitted) return;
     let unanswered = 0;
     for (const pid of activeSet.passageIds) {
       const p = passageById(pid);
@@ -1482,29 +2299,43 @@
       for (const q of p.questions) if (d.answers[q.no] === undefined) unanswered++;
     }
     if (unanswered && !confirm(`整套试卷还有 ${unanswered} 题未作答，确定整套交卷吗？`)) return;
-    const totalSec = Math.max(15, Math.round((Date.now() - activeSet.startedAt) / 1000));
-    const perSec = Math.max(10, Math.round(totalSec / activeSet.passageIds.length));
-    let totalScore = 0;
-    let totalQ = 0;
-    for (const pid of activeSet.passageIds) {
-      const p = passageById(pid);
-      const att = gradePassage(p, activeSet.drafts[pid], perSec, { examSetId: activeSet.id, examSetTitle: activeSet.title });
-      state.reading.attempts.unshift(att);
-      activeSet.submittedIds[pid] = att.id;
-      totalScore += att.score;
-      totalQ += att.total;
+    submittingGuard = true;
+    try {
+      const totalSec = Math.max(1, Math.round((Date.now() - activeSet.startedAt) / 1000));
+      const perSec = Math.max(1, Math.round(totalSec / activeSet.passageIds.length));
+      let totalScore = 0;
+      let totalQ = 0;
+      for (const pid of activeSet.passageIds) {
+        const p = passageById(pid);
+        const d = activeSet.drafts[pid];
+        if (d) d.examMode = activeSet.examMode || 'independent_test';
+        const att = gradePassage(p, d, perSec, {
+          examSetId: activeSet.id,
+          examSetSessionId: activeSet.sessionId,
+          examSetTitle: activeSet.title,
+        });
+        state.reading.attempts.unshift(att);
+        activeSet.submittedIds[pid] = att.id;
+        totalScore += att.score;
+        totalQ += att.total;
+      }
+      activeSet.submitted = true;
+      activeSet.totalSec = totalSec;
+      evidenceTargetQ = null;
+      clearReadingDraft();
+      saveState();
+      markDirty('reading-set-submit');
+      closeAndClearWordPop();
+      hideSelBar();
+      toast(`套卷交卷完成：${totalScore} / ${totalQ}（用时 ${Math.max(1, Math.round(totalSec / 60))} 分钟，逐段译文与精读卡已统一解锁）`);
+      render();
+    } finally {
+      submittingGuard = false;
     }
-    activeSet.submitted = true;
-    activeSet.totalSec = totalSec;
-    clearReadingDraft();
-    saveState();
-    markDirty('reading-set-submit');
-    wordPop.hidden = true;
-    toast(`套卷交卷完成：${totalScore} / ${totalQ}（用时 ${Math.max(1, Math.round(totalSec / 60))} 分钟，逐段译文与精读卡已解锁）`);
-    render();
   }
 
   function highlightEvidencePara(paraNo) {
+    if (!currentAttempt()) return;
     document.querySelectorAll('.para.evidence-hit').forEach(el => el.classList.remove('evidence-hit'));
     const target = document.getElementById(`para-${paraNo}`);
     if (target) {
@@ -1631,10 +2462,13 @@
     }
 
     return filtered.map(p => {
-      const latest = attemptsFor(p.id)[0];
-      const scoreHtml = latest
-        ? `<span class="score-pill ${latest.score < latest.total * 0.6 ? 'warn' : ''}">上次 ${latest.score}/${latest.total} · ${Math.max(1, Math.round(latest.durationSec / 60))}m</span>`
-        : '<span>未做</span>';
+      const locked = isPassageLocked(p.id);
+      const latest = locked ? null : attemptsFor(p.id)[0];
+      const scoreHtml = locked
+        ? '<span class="score-pill warn">⏳ 作答中（未交卷）</span>'
+        : (latest
+          ? `<span class="score-pill ${latest.score < latest.total * 0.6 ? 'warn' : ''}">上次 ${latest.score}/${latest.total} · ${Math.max(1, Math.round(latest.durationSec / 60))}m</span>`
+          : '<span>未做</span>');
       return `<button type="button" class="passage-card" data-open-passage="${esc(p.id)}">
         <div class="p-card-top">
           <span class="tier tier-${p.difficulty}">${TIER_META[p.difficulty]?.name || p.difficulty}</span>
@@ -1742,11 +2576,13 @@
       </div>
 
       ${libMode === 'sets' ? renderExamSetsGrid() : `<div id="lib-grid" class="passage-grid">${renderLibraryCards()}</div>`}
+      <div class="offline-honest-note">${esc(OFFLINE_HONEST_NOTE)}</div>
     </div>`;
   }
 
   // ---- VIEW 2: SPLIT READING STUDIO (Single + Exam Set + Translations + StudyPack + Para Notes) ----
   function renderStudyPackHtml(p, collected) {
+    if (!currentAttempt()) return '';
     const sp = p.studyPack;
     if (!sp) return '<div class="study-pack-box"><p style="font-size:13px;color:var(--muted)">本篇暂无扩展精读卡。</p></div>';
 
@@ -1851,7 +2687,7 @@
   }
 
   function renderIntensiveModeHtml(p, intPack, collected, attempt) {
-    if (!attempt || !intPack) return '';
+    if (!attempt || !intPack || !currentAttempt()) return '';
     const paras = Array.isArray(intPack.paragraphs) ? intPack.paragraphs : [];
     let totalSents = 0;
     let hardCount = 0;
@@ -1932,6 +2768,7 @@
               ${qBadges}
             </div>
             <button type="button" class="mini-btn" data-int-speak="${esc(s.en)}" title="朗读整句英文">🔊 朗读原句</button>
+            ${evidenceTargetQ != null ? `<button type="button" class="ev-pick-btn" data-int-bind-ev="${esc(s.sid)}" data-int-bind-para="${para.paraNo}">📌 标为 Q${evidenceTargetQ} 证据</button>` : ''}
           </div>
           <div class="int-sent-en" lang="en" style="--art-size:${fontSize}px">${renderIntensiveSentenceEn(s, collected)}</div>
           <div class="int-sent-syntax">${synTagsHtml}<span class="int-syn-text">${esc(s.syntax)}</span></div>
@@ -2070,9 +2907,13 @@
       return `${idx > 0 ? '<span class="sop-sep">→</span>' : ''}<button type="button" class="${cls}" data-sop-step="${s.id}">${s.done ? '✓ ' : ''}${s.label}</button>`;
     }).join('');
 
+    const mode = currentExamMode();
     const lockHtml = !attempt
-      ? `<button type="button" class="lock-pill ${examLockLookup ? 'on' : ''}" id="btn-exam-lock" title="一刷开启可防止忍不住查词，交卷后自动解锁">${examLockLookup ? '🔒 考场锁查词：开' : '🔓 考场锁查词：关'}</button>`
-      : `<span class="origin-badge official">✓ 查词与划短语已解锁</span>`;
+      ? `<div class="exam-mode-switch" role="group" aria-label="作答模式切换">
+           <button type="button" class="em-mode-btn ${mode === 'independent_test' ? 'active' : ''}" id="btn-mode-independent" data-exam-mode="independent_test" aria-pressed="${mode === 'independent_test'}">📝 独立检测</button>
+           <button type="button" class="em-mode-btn study-btn ${mode === 'study' ? 'active' : ''}" id="btn-mode-study" data-exam-mode="study" aria-pressed="${mode === 'study'}">📖 学习模式</button>
+         </div>`
+      : `<span class="origin-badge official">✓ 查词、译文与精读已解锁（${attempt.examMode === 'study' ? '学习模式' : '独立检测'}）</span>`;
 
     return `<div class="sop-bar" data-tour="sop">
       <div class="sop-steps">${stepsHtml}</div>
@@ -2084,7 +2925,7 @@
   }
 
   function renderReadingPostGuide(p, attempt, collected) {
-    if (!attempt) return '';
+    if (!attempt || !currentAttempt()) return '';
     const wrongItems = (attempt.items || []).filter(x => !x.correct);
     const hesItems = (attempt.items || []).filter(x => x.correct && x.mark === 'hesitant');
     const weakTypes = [...new Set([...wrongItems, ...hesItems].map(x => x.type).filter(Boolean))];
@@ -2221,17 +3062,50 @@
     if (!p) return '<div class="scroll-view"><p>题库为空。</p></div>';
     currentPassageId = p.id;
     if (!activeSet && (!activeDraft || activeDraft.passageId !== p.id)) {
-      activeDraft = { passageId: p.id, startedAt: Date.now(), answers: {}, marks: {}, submittedAttemptId: null };
+      activeDraft = createFreshDraft(p.id, 'independent_test');
     }
     const draft = activeDraftForCurrent();
     const attempt = currentAttempt();
+    // Category 3 & 4 hard render guard: NEVER retain post-submit unlock flags while unsubmitted!
+    if (!attempt) {
+      showTranslations = false;
+      showStudyPack = false;
+      showIntensiveMode = false;
+      activeEvidenceSid = null;
+    }
+    const mode = currentExamMode();
+    const independentPre = Boolean(!attempt && mode === 'independent_test');
+    const isReattemptPre = Boolean(!attempt && attemptsFor(p.id).length > 0);
+    const hidePriorAnnotations = Boolean(independentPre && isReattemptPre);
     const intPack = intensiveFor(p.id);
     const canShowIntensive = Boolean(attempt && intPack);
     const intensiveActive = Boolean(canShowIntensive && showIntensiveMode);
     const collected = collectedSet();
-    const userHl = new Set(state.reading.highlights?.[p.id] || []);
-    const paraNotes = state.reading.paraNotes?.[p.id] || {};
+    const userHl = hidePriorAnnotations ? new Set() : new Set(state.reading.highlights?.[p.id] || []);
+    const paraNotes = hidePriorAnnotations ? {} : (state.reading.paraNotes?.[p.id] || {});
     const trans = p.translations || [];
+
+    // Build sentence-to-question evidence badge map from current draft or submitted attempt
+    const evBySid = new Map();
+    for (const q of p.questions) {
+      const evList = getEvidenceListForQuestion(q.no);
+      for (const ev of evList) {
+        if (!ev.sid) continue;
+        if (!evBySid.has(ev.sid)) evBySid.set(ev.sid, []);
+        const arr = evBySid.get(ev.sid);
+        if (!arr.includes(q.no)) arr.push(q.no);
+      }
+    }
+
+    const evPickBannerHtml = evidenceTargetQ != null
+      ? `<div class="ev-pick-banner" id="ev-pick-banner">
+           <div><strong>📌 正在为 Q${evidenceTargetQ} 标记原文证据句</strong>：直接点击下方任意句子（可多选，再点取消），或拖选任意片段</div>
+           <div class="ev-pick-qs">
+             ${p.questions.map(q => `<button type="button" class="ev-pick-q-pill ${evidenceTargetQ === q.no ? 'active' : ''}" data-ev-pick-q="${q.no}">Q${q.no}</button>`).join('')}
+             <button type="button" class="solid-sm" id="btn-ev-pick-done">完成标记</button>
+           </div>
+         </div>`
+      : '';
 
     const parasHtml = intensiveActive
       ? renderIntensiveModeHtml(p, intPack, collected, attempt)
@@ -2243,9 +3117,25 @@
           const noteHtml = highlightMode
             ? `<div class="para-note-box"><input type="text" class="para-note-input" data-pnote-para="${num}" value="${esc(note)}" placeholder="第 [${num}] 段段意批注（选填，自动保存）…"></div>`
             : (note ? `<div class="para-note-pill">段意批注：${esc(note)}</div>` : '');
+          const sents = splitParagraphSentences(p, i);
+          const sentsHtml = sents.map(s => {
+            const boundQs = evBySid.get(s.sid) || [];
+            const isActiveTarget = evidenceTargetQ != null && boundQs.includes(evidenceTargetQ);
+            const isSentHit = attempt && activeEvidenceSid === s.sid;
+            const cls = [
+              'sent',
+              boundQs.length ? 'user-ev' : '',
+              isActiveTarget ? 'user-ev-active' : '',
+              isSentHit ? 'evidence-sent-hit' : '',
+            ].filter(Boolean).join(' ');
+            const badges = boundQs.length
+              ? boundQs.map(qn => `<sup class="ev-q-badge">Q${qn}</sup>`).join('')
+              : '';
+            return `<span class="${cls}" data-para="${num}" data-sid="${esc(s.sid)}" data-start="${s.startOffset}" data-end="${s.endOffset}">${tokenizeParagraph(s.text, collected)}${badges}</span>`;
+          }).join(' ');
           return `<div class="para-block">
             <p class="para ${userHl.has(num) ? 'user-hl' : ''}" id="para-${num}" data-para="${num}" style="--art-size:${fontSize}px">
-              <span class="para-num">[${num}]</span>${tokenizeParagraph(text, collected)}
+              <span class="para-num">[${num}]</span>${sentsHtml}
             </p>
             ${transHtml}
             ${noteHtml}
@@ -2257,6 +3147,7 @@
       const iq = attempt ? intensiveQuestionFor(p.id, q.no) : null;
       const chosen = attempt ? itemRec?.chosen : draft.answers[q.no];
       const mark = attempt ? itemRec?.mark : (draft.marks[q.no] || '');
+      const evList = getEvidenceListForQuestion(q.no);
       const optsHtml = q.options.map((opt, idx) => {
         let cls = 'q-opt';
         if (attempt) {
@@ -2267,6 +3158,25 @@
           <span class="letter">${LETTERS[idx]}</span><span>${esc(opt)}</span>
         </button>`;
       }).join('');
+
+      const evChipsHtml = evList.length
+        ? `<div class="q-ev-chips">${evList.map((ev, idx) => `
+            <span class="q-ev-chip" data-ev-sid="${esc(ev.sid || '')}">
+              <span class="ev-sid">${esc(ev.sid || `P${ev.paraNo}`)}</span>
+              <span class="ev-txt">“${esc(ev.quote.slice(0, 56))}${ev.quote.length > 56 ? '…' : ''}”</span>
+              ${attempt ? `<span class="ev-phase">${ev.phase === 'after_submit' ? '复盘补标' : '作答标'}</span>` : ''}
+              <button type="button" class="q-ev-del" data-ev-del-q="${q.no}" data-ev-del-idx="${idx}" aria-label="移除该证据">✕</button>
+            </span>`).join('')}</div>`
+        : '';
+
+      // Study-mode ONLY optional step-by-step hints (NEVER rendered in independent_test or after submit)
+      const hintLevel = (!attempt && mode === 'study') ? Number(draft.hintsShown?.[q.no] || 0) : 0;
+      let studyHintHtml = '';
+      if (!attempt && mode === 'study' && hintLevel > 0) {
+        const s1 = `提示 1/2：本题属于「${q.type}」，建议先聚焦原文第 [${q.evidencePara}] 段。`;
+        const s2 = hintLevel >= 2 ? `提示 2/2：对照原文主干与选项同义替换，警惕偷换概念或过度推理干扰项。` : '';
+        studyHintHtml = `<div class="q-hint-box"><div>💡 ${esc(s1)}</div>${s2 ? `<div>💡 ${esc(s2)}</div>` : ''}</div>`;
+      }
 
       let reviewHtml = '';
       if (attempt && itemRec) {
@@ -2283,6 +3193,31 @@
               `<div class="q-trap-row"><span class="q-trap-type">${esc(tr.letter)} 项 · ${esc(tr.type)}</span><span>${esc(tr.reason)}</span></div>`
             ).join('')}</div>`
           : (trapText ? `<p class="q-trap">干扰项拆解：${esc(trapText)}</p>` : '');
+
+        // Evaluate student evidence gently alongside official evidence
+        const evEval = itemRec.evidenceMatch || evaluateUserEvidence(p, q, iq, evList);
+        let evFeedbackHtml = '';
+        if (evList.length) {
+          const studentLocs = evList.map(e => e.sid || `P${e.paraNo}`).join('、');
+          if (itemRec.correct && evEval.status === 'mismatch') {
+            evFeedbackHtml = `<div class="q-ev-feedback warn">💡 <strong>选项对但证据有偏差（温和提醒）</strong>：你标记的证据为 ${esc(studentLocs)}，官方定位在第 [${evPara}] 段${iq?.evidenceSent ? `（${esc(iq.evidenceSent)}）` : ''}——建议回看下方官方证据句，确认解题逻辑而非靠直觉蒙对。</div>`;
+          } else if (itemRec.correct && evEval.status === 'partial') {
+            evFeedbackHtml = `<div class="q-ev-feedback">💡 <strong>选项正确 · 证据段方向一致</strong>：你标记了 ${esc(studentLocs)}，可对比官方关键句进一步精准锁定题眼。</div>`;
+          } else if (evEval.status === 'matched') {
+            evFeedbackHtml = `<div class="q-ev-feedback ok">✓ <strong>证据定位一致</strong>（${esc(evEval.reason)}）：已同时保留你的标记（${esc(studentLocs)}）与官方定位。</div>`;
+          } else if (!itemRec.correct && evEval.status === 'partial') {
+            evFeedbackHtml = `<div class="q-ev-feedback">🔎 证据段方向一致（${esc(studentLocs)}），重点核对官方关键句与同义替换。</div>`;
+          } else {
+            evFeedbackHtml = `<div class="q-ev-feedback warn">🔎 你标记的证据（${esc(studentLocs)}）与官方定位（第 [${evPara}] 段）存在偏差，先对照定位再看干扰项。</div>`;
+          }
+        }
+
+        const traceParts = [];
+        if (Number(itemRec.changeCount || 0) > 0 && itemRec.firstChosen >= 0 && itemRec.firstChosen < LETTERS.length) {
+          traceParts.push(`首选 ${LETTERS[itemRec.firstChosen]} → 改选 ${itemRec.changeCount} 次 → 终选 ${chosen >= 0 ? LETTERS[chosen] : '未选'}`);
+        }
+        const traceHtml = traceParts.length ? `<div class="q-trace-meta">📝 ${esc(traceParts.join(' · '))}</div>` : '';
+
         reviewHtml = `<div class="q-review">
           <div class="q-verdict ${itemRec.correct ? 'ok' : 'bad'}">
             <span>${itemRec.correct ? '✓ 答对了' : `✕ 选了 ${chosen >= 0 ? LETTERS[chosen] : '未选'}，正解为 ${LETTERS[q.answer]}`}</span>
@@ -2291,12 +3226,14 @@
               <button type="button" class="ghost-sm" data-locate-para="${evPara}">定位原文第 [${evPara}] 段</button>
             </div>
           </div>
-          <p class="q-quote">“${esc(evQuote)}”</p>
+          ${traceHtml}
+          ${evFeedbackHtml}
+          <p class="q-quote"><strong>官方证据：</strong>“${esc(evQuote)}”</p>
           ${iq?.paraphrase ? `<div class="q-paraphrase"><strong>🔁 同义替换：</strong>${esc(iq.paraphrase)}</div>` : ''}
           <p class="q-exp">${esc(expText)}</p>
           ${trapsHtml}
           ${(!itemRec.correct || itemRec.mark === 'hesitant') ? `<div>
-            <div style="font-size:12px;color:var(--muted);margin-bottom:5px">标记错因 / 犹豫原因（自动进入「错题本」与分析报告）：</div>
+            <div style="font-size:12px;color:var(--muted);margin-bottom:5px">标记错因 / 犹豫原因（选填，自动进入「错题本」与分析报告）：</div>
             <div class="err-tags">${errTagsHtml}</div>
             <input type="text" class="q-note-input" style="margin-top:8px" data-note-q="${q.no}" value="${esc(itemRec.note || '')}" placeholder="选填：一句话记下这道题的坑点…">
           </div>` : ''}
@@ -2308,15 +3245,19 @@
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span class="q-no">Q${q.no}</span>
             ${q.examNo && q.examNo !== q.no ? `<span class="q-exam-no">真题 Q${q.examNo}</span>` : ''}
-            <span class="q-type">${esc(q.type)}</span>
+            ${attempt ? `<span class="q-type">${esc(q.type)}</span>` : ''}
           </div>
           <div class="conf-group">
+            <button type="button" class="ev-pick-btn ${evidenceTargetQ === q.no ? 'active' : ''}" data-ev-pick-q="${q.no}">${evidenceTargetQ === q.no ? '完成标证据' : (evList.length ? `📌 证据 (${evList.length})` : '📌 标证据')}</button>
+            ${!attempt && mode === 'study' ? `<button type="button" class="q-hint-btn" data-hint-q="${q.no}">💡 ${hintLevel === 0 ? '提示' : hintLevel === 1 ? '再提示' : '已提示'}</button>` : ''}
             <button type="button" class="conf-btn sure ${mark === 'sure' ? 'on' : ''}" data-mark-q="${q.no}" data-mark-val="sure" ${attempt ? 'disabled' : ''}>稳</button>
             <button type="button" class="conf-btn hesitant ${mark === 'hesitant' ? 'on' : ''}" data-mark-q="${q.no}" data-mark-val="hesitant" ${attempt ? 'disabled' : ''}>犹</button>
           </div>
         </div>
         <div class="q-stem">${esc(q.stem)}</div>
         <div class="q-opts">${optsHtml}</div>
+        ${evChipsHtml}
+        ${studyHintHtml}
         ${reviewHtml}
       </article>`;
     }).join('');
@@ -2331,11 +3272,25 @@
       ? `<button type="button" class="solid-btn" data-set-idx="${activeSet.activeIndex + 1}">下一篇 P${activeSet.activeIndex + 2} →</button>`
       : null;
 
+    const attemptBadgeTxt = attempt
+      ? `已交卷 · ${attempt.score}/${attempt.total}${attempt.attemptNo ? `（第 ${attempt.attemptNo} 次${attempt.isFirstSubmit ? '·首交' : '·首交已保留'}）` : ''}`
+      : `答题区（${answeredCnt}/${p.questions.length}）`;
+
+    const metaHint = attempt
+      ? '点单词查义 · 拖选短语可收词或补标证据 · 上方可开译文与精读卡'
+      : (evidenceTargetQ != null
+        ? `证据句标记中（Q${evidenceTargetQ}）：点击句子绑定或取消`
+        : (highlightMode
+          ? '点击段落标亮，下方可记一句中文段意'
+          : (mode === 'independent_test'
+            ? '独立检测模式：交卷前禁用查词与解析；可随时点「📌 标证据」或拖选绑定原文证据（完全可选）'
+            : '学习模式：可点非考点词快查、看分步提示并自动记录学习轨迹')));
+
     return `<div class="studio-shell">
       ${renderSetRibbon()}
       ${renderSopBar(p, attempt)}
       <div class="studio-wrap">
-        <section class="pane-left ${highlightMode ? 'hl-mode' : ''}" data-tour="article">
+        <section class="pane-left ${highlightMode ? 'hl-mode' : ''} ${evidenceTargetQ != null ? 'ev-pick-mode' : ''}" data-tour="article">
           <div class="pane-bar">
             <div class="pane-bar-group">
               <button type="button" class="ghost-sm" data-view-jump="library">← 题库</button>
@@ -2345,7 +3300,7 @@
               ${attempt && p.studyPack ? `<button type="button" class="ghost-sm ${showStudyPack ? 'active' : ''}" id="btn-toggle-study">${showStudyPack ? '收起精读卡' : '精读卡（长难句/替换）'}</button>` : ''}
             </div>
             <div class="pane-bar-group">
-              <button type="button" class="ghost-sm ${!highlightMode ? 'active' : ''}" id="mode-lookup">点词/划短语</button>
+              <button type="button" class="ghost-sm ${!highlightMode ? 'active' : ''}" id="mode-lookup">${independentPre ? '阅读/标证据' : '点词/划短语'}</button>
               <button type="button" class="ghost-sm ${highlightMode ? 'active' : ''}" id="mode-hl">标亮/段意</button>
               <button type="button" class="ghost-sm" id="font-dec">A-</button>
               <button type="button" class="ghost-sm" id="font-inc">A+</button>
@@ -2353,22 +3308,24 @@
             </div>
           </div>
           <div class="article-scroll">
+            ${evPickBannerHtml}
             <h2 class="article-title">${esc(p.title)}</h2>
             <div class="article-meta">
               <span>${esc(p.sourceLabel)}</span>
               <span>约 ${p.wordCount || 360} 词</span>
               <span>建议 ${p.timeLimitMin} 分钟</span>
-              <span>${attempt ? '点单词查义 · 拖选多词短语可一键记笔记 · 上方可开译文与精读卡' : (highlightMode ? '点击段落标亮，下方可记一句中文段意' : (examLockLookup ? '考场锁查词中：先专心限时做完再精读' : '点单词快查 · 拖选多词短语可一键收笔记'))}</span>
+              <span>${esc(metaHint)}</span>
             </div>
             ${attempt && showStudyPack ? renderStudyPackHtml(p, collected) : ''}
             ${parasHtml}
+            <div class="offline-honest-note">${esc(OFFLINE_HONEST_NOTE)}</div>
           </div>
         </section>
 
         <section class="pane-right" data-tour="questions">
           <div class="pane-bar">
             <div class="pane-bar-group">
-              <strong style="font-size:14.5px">${attempt ? `已交卷 · ${attempt.score}/${attempt.total}` : `答题区（${answeredCnt}/${p.questions.length}）`}</strong>
+              <strong style="font-size:14.5px">${attemptBadgeTxt}</strong>
             </div>
             <div class="pane-bar-group">
               <span class="timer-box" id="live-timer">${elapsedText}</span>
@@ -2377,7 +3334,7 @@
           </div>
           <div class="questions-scroll">${renderReadingPostGuide(p, attempt, collected)}${qsHtml}</div>
           <div class="submit-bar">
-            <span style="font-size:12.5px;color:var(--muted)">${attempt ? '点「定位原文」标亮证据段，错题自动收入「错题本」' : (activeSet ? '全部篇目答完后点「整套交卷核对」' : `建议 ${p.timeLimitMin} 分钟 · 顺手标「稳/犹」`)}</span>
+            <span style="font-size:12.5px;color:var(--muted)">${attempt ? '点「定位原文」标亮证据段，错题自动收入「错题本」' : (activeSet ? '全部篇目答完后点「整套交卷核对」（证据句完全可选）' : `建议 ${p.timeLimitMin} 分钟 · 标证据与「稳/犹」均可选，直接可交卷`)}</span>
             ${attempt
               ? (nextSetBtn || `<button type="button" class="solid-btn" data-view-jump="mistakes">去错题本复盘</button>`)
               : (activeSet ? (nextSetBtn || `<button type="button" class="solid-btn" id="btn-submit-passage">整套交卷核对</button>`) : `<button type="button" class="solid-btn" id="btn-submit-passage">交卷核对</button>`)}
@@ -2391,11 +3348,13 @@
   function renderMistakes() {
     const readAll = collectMistakeEntries();
     const listenAll = collectListeningMistakeEntries();
-    const readActive = readAll.filter(x => !x.mastered).length;
+    const lockedIds = activeLockedPassageIds();
+    const visibleReadAll = readAll.filter(x => !lockedIds.has(x.passage.id));
+    const readActive = visibleReadAll.filter(x => !x.mastered).length;
     const listenActive = listenAll.filter(x => !x.mastered).length;
-    const combinedAll = [...readAll, ...listenAll].sort((a, b) => Number(a.mastered) - Number(b.mastered) || b.ts - a.ts);
+    const combinedAll = [...visibleReadAll, ...listenAll].sort((a, b) => Number(a.mastered) - Number(b.mastered) || b.ts - a.ts);
 
-    const pool = mistakeSource === 'READING' ? readAll
+    const pool = mistakeSource === 'READING' ? visibleReadAll
       : mistakeSource === 'LISTENING' ? listenAll
       : combinedAll;
 
@@ -2425,7 +3384,24 @@
       return true;
     });
 
-    const cardsHtml = filtered.map(entry => {
+    // Category 2 hard render shield: ALWAYS show neutral shield cards for any locked unsubmitted passages
+    // that have historical records, completely excluded from filter counts/matching so filters can NEVER leak info!
+    const lockedWithHistory = [...lockedIds].filter(pid => attemptsFor(pid).length > 0);
+    const shieldCardsHtml = mistakeSource === 'LISTENING' ? '' : lockedWithHistory.map(pid => {
+      const p = passageById(pid);
+      if (!p) return '';
+      return `<article class="mistake-card spoiler-shield" data-shielded-pid="${esc(p.id)}">
+        <div class="spoiler-shield-row">
+          <div>
+            <strong>🔒 防泄底已自动遮蔽：《${esc(p.title)}》</strong>
+            <p style="margin-top:4px;font-size:13px;color:var(--text)">该篇正在作答中（尚未交卷），历史错题、答案、题型、原文定位、解析与笔记已全面屏蔽；交卷后自动恢复可见。</p>
+          </div>
+          <button type="button" class="solid-sm" data-view-jump="studio">返回继续作答</button>
+        </div>
+      </article>`;
+    }).join('');
+
+    const cardsHtml = shieldCardsHtml + filtered.map(entry => {
       if (entry.source === 'listening') {
         const { attempt, setObj, sec, secIdx, question: q, item, mastered, key } = entry;
         const secLabel = attempt.section || sec?.section || '六级听力';
@@ -2466,6 +3442,7 @@
       }
 
       const { passage: p, question: q, item, attempt, mastered, key } = entry;
+      if (lockedIds.has(p.id)) return '';
       const optsHtml = q.options.map((opt, idx) => {
         let cls = 'q-opt';
         if (idx === q.answer) cls += ' correct';
@@ -2539,7 +3516,7 @@
         <div class="btn-row" style="margin:0;align-items:center">
           <div class="mode-seg">
             <button type="button" class="${mistakeSource === 'ALL' ? 'on' : ''}" data-m-source="ALL">全部 (${combinedAll.length})</button>
-            <button type="button" class="${mistakeSource === 'READING' ? 'on' : ''}" data-m-source="READING">📖 阅读 (${readAll.length})</button>
+            <button type="button" class="${mistakeSource === 'READING' ? 'on' : ''}" data-m-source="READING">📖 阅读 (${visibleReadAll.length})</button>
             <button type="button" class="${mistakeSource === 'LISTENING' ? 'on' : ''}" data-m-source="LISTENING">🎧 六级听力 (${listenAll.length})</button>
           </div>
           <button type="button" class="solid-sm" id="btn-mistakes-live-coach">📝 考研图文实战陪练</button>
@@ -2575,8 +3552,12 @@
       if (vocabFilter === 'PENDING' && item.consumedOnPhone) return false;
       if (vocabFilter === 'SYNCED' && !item.consumedOnPhone) return false;
       if (vocabFilter === 'WRITING' && !item.writingTag) return false;
+      const shielded = isWordShieldedByLockedPassages(item.word, item.passageId);
       if (qLow) {
-        const hay = `${item.word} ${item.gloss || ''} ${item.sentence || ''} ${item.passageId || ''}`.toLowerCase();
+        // Category 2 guard: when shielded by an unsubmitted passage, NEVER allow search to match hidden gloss or sentence!
+        const hay = shielded
+          ? `${item.passageId || ''}`.toLowerCase()
+          : `${item.word} ${item.gloss || ''} ${item.sentence || ''} ${item.passageId || ''}`.toLowerCase();
         if (!hay.includes(qLow)) return false;
       }
       return true;
@@ -2590,6 +3571,21 @@
       const k = SyncModel.normWord(item.word);
       const srcPassage = passageById(item.passageId);
       const srcName = srcPassage ? srcPassage.title : (item.passageId || '手动添加');
+      if (isWordShieldedByLockedPassages(item.word, item.passageId)) {
+        return `<article class="vocab-row spoiler-shield" data-shielded-vocab="1">
+          <div class="vocab-word-col">
+            <b>🔒 已屏蔽词条</b>
+            <div class="v-tags"><span class="origin-badge star">作答防泄底</span></div>
+          </div>
+          <div class="vocab-mid-col">
+            <div class="v-gloss">该词条关联当前未交卷篇目或词义题目标词，交卷后自动恢复显示释义与原句。</div>
+            <div class="v-meta">来源：${esc(srcName)}</div>
+          </div>
+          <div class="vocab-act-col">
+            <button type="button" class="solid-sm" data-view-jump="studio">返回继续作答</button>
+          </div>
+        </article>`;
+      }
       const card = state.vocab.cards?.[item.id || `w:${k}`];
       const phoneState = card
         ? (card.phase === 'known' ? '手机熟词' : card.lapses > 0 ? `手机忘过 ${card.lapses} 次` : `手机间隔 ${card.ivl || 1} 天`)
@@ -2678,7 +3674,7 @@
   }
 
   function renderAnalytics() {
-    const sum = SyncModel.readingSummary(scopedReadingAttempts(), state.vocab.cards, state.vocab.collectedQueue);
+    const sum = SyncModel.readingSummary(scopedReadingAttempts(), state.vocab.cards, state.vocab.collectedQueue, { suspectedDuplicates: state.suspectedDuplicates });
     const listenSum = computeListeningSummary(scopedListeningAttempts());
     const activeListenMistakes = collectListeningMistakeEntries().filter(x => !x.mastered).length;
     const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.kaoyan1;
@@ -2778,9 +3774,11 @@
             <button type="button" class="ghost-sm" id="btn-import-local">导入合并 JSON</button>
           </div>
           ${syncAuthErrorMsg ? `<p class="sync-auth-alert" id="sync-auth-alert">⚠️ ${esc(syncAuthErrorMsg)}</p>` : ''}
+          ${syncLastErrorMsg && syncLastErrorMsg !== syncAuthErrorMsg ? `<p class="sync-auth-alert" id="sync-error-alert">⚠️ ${esc(syncLastErrorMsg)}</p>` : ''}
           <p class="sync-auto-hint ${unsynced ? 'dirty' : ''}">
             ${unsynced ? '● 检测到本地未同步改动（配置好 Token 且联网时，交卷/收词后约 5.5 秒自动静默推送）。' : '✓ 已启用安全自动同步：打开页面自动静默拉取，交卷或收词后 5.5 秒防抖自动推送。'}
           </p>
+          <div class="offline-honest-note" style="margin-top:10px">${esc(OFFLINE_HONEST_NOTE)}</div>
         </section>
       </div>
 
@@ -2893,9 +3891,9 @@
           </div>
           <div class="btn-row">
             <button type="button" class="solid-sm" id="btn-run-ai" ${aiBusy ? 'disabled' : ''}>${aiBusy ? '正在诊断…' : '生成分档深度诊断'}</button>
-            <button type="button" class="ghost-sm" id="btn-copy-pack">一键复制诊断包（含听力+阅读+词汇）</button>
+            <button type="button" class="ghost-sm" id="btn-copy-pack" ${activeLockedPassageIds().size ? 'disabled title="当前有未交卷篇目，交卷后可复制诊断包"' : ''}>一键复制诊断包（含听力+阅读+词汇）</button>
           </div>
-          ${state.lastAiReport ? `<div class="ai-box">${esc(state.lastAiReport)}</div>` : ''}
+          ${state.lastAiReport ? (activeLockedPassageIds().size ? '<div class="ai-box spoiler-shield">🔒 当前有篇目正在检测作答中，为防泄底已暂时遮蔽历史 AI 诊断报告，交卷后自动恢复显示。</div>' : `<div class="ai-box">${esc(state.lastAiReport)}</div>`) : ''}
         </section>
       </div>
     </div>`;
@@ -2903,7 +3901,7 @@
 
   function buildDiagnosticPayload() {
     const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.kaoyan1;
-    const sum = SyncModel.readingSummary(scopedReadingAttempts(), state.vocab.cards, state.vocab.collectedQueue);
+    const sum = SyncModel.readingSummary(scopedReadingAttempts(), state.vocab.cards, state.vocab.collectedQueue, { suspectedDuplicates: state.suspectedDuplicates });
     const listenSum = computeListeningSummary(scopedListeningAttempts());
     const phoneCards = Object.values(state.vocab.cards || {});
     return {
@@ -2967,7 +3965,7 @@
     }
     view = next;
     if (prev === 'studio' || next === 'studio') saveReadingDraft();
-    wordPop.hidden = true;
+    closeAndClearWordPop();
     hideSelBar();
     document.querySelectorAll('.top-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === next)));
     render();
@@ -3094,6 +4092,9 @@
   }
 
   function openGrammarModal(tab = 'tense') {
+    if (view === 'studio' && !currentAttempt()) {
+      recordPreSubmitEvent(activeDraftForCurrent(), 'grammar_open', tab);
+    }
     renderGrammarTab(tab);
     grammarModal.showModal();
   }
@@ -3427,10 +4428,21 @@
     const bodyEl = document.getElementById('lc-body');
     if (!lc || !bodyEl) return;
 
+    const lockedIds = activeLockedPassageIds();
+    const safePassages = lockedIds.size ? allPassages().filter(p => !lockedIds.has(p.id)) : allPassages();
+    const safeState = lockedIds.size
+      ? {
+          ...state,
+          vocab: {
+            ...state.vocab,
+            collectedQueue: (state.vocab.collectedQueue || []).filter(item => !isWordShieldedByLockedPassages(item?.word, item?.passageId)),
+          },
+        }
+      : state;
     const res = lc.pickWords({
-      state,
-      passages: allPassages(),
-      currentPassageId,
+      state: safeState,
+      passages: safePassages,
+      currentPassageId: lockedIds.has(currentPassageId) ? null : currentPassageId,
       deckWords,
       sourceId: lcSource,
       count: lcCount,
@@ -3543,7 +4555,22 @@
     if (!liveCoachModal.open) liveCoachModal.showModal();
   }
 
-  // ---- Multi-Word Phrase Selection Collector ----
+  // ---- Multi-Word Phrase & Evidence Selection Toolbar ----
+  function computeSelectionOffsetsInPara(paraEl, range) {
+    try {
+      const preRange = document.createRange();
+      preRange.selectNodeContents(paraEl);
+      preRange.setEnd(range.startContainer, range.startOffset);
+      const rawPrefix = preRange.toString().replace(/^\[\d+\]/, '');
+      const selStr = range.toString().replace(/\[\d+\]/g, '');
+      const startOffset = Math.max(0, rawPrefix.length);
+      const endOffset = startOffset + selStr.length;
+      return { startOffset, endOffset };
+    } catch {
+      return { startOffset: 0, endOffset: 0 };
+    }
+  }
+
   function handleArticleSelection() {
     const inStudio = view === 'studio' && !highlightMode;
     const inListening = view === 'listening';
@@ -3558,35 +4585,62 @@
     if (!paraA || !paraB) { hideSelBar(); return; }
 
     const raw = sel.toString().replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim();
-    // Trigger phrase bar for multi-word selections (contains space) or phrases >= 4 chars when dragged
-    if (raw.length < 2 || raw.length > 150 || !/[A-Za-z]{2,}/.test(raw)) { hideSelBar(); return; }
-    // Single plain word click without space is already handled cleanly by .tok popover unless dragged across >=2 words
-    if (!/\s/.test(raw) && raw.length < 18) { hideSelBar(); return; }
+    if (raw.length < 2 || raw.length > 260 || !/[A-Za-z]{2,}/.test(raw)) { hideSelBar(); return; }
+    // Single plain word click without space is handled by .tok unless evidenceTargetQ is active or dragged across >=2 words
+    if (!/\s/.test(raw) && raw.length < 18 && !(inStudio && evidenceTargetQ != null)) { hideSelBar(); return; }
 
-    if (inStudio && examLockLookup && !currentAttempt()) {
-      hideSelBar();
-      toast('🔒 考场锁查词已开启：先限时做完，交卷后自动解锁划短语记笔记');
-      return;
-    }
+    const att = inStudio ? currentAttempt() : null;
+    const p = inStudio ? passageById(currentPassageId) : null;
+    const mode = inStudio ? currentExamMode() : 'study';
+    const allowPhraseCollect = !inStudio || Boolean(att) || (mode === 'study' && !isVocabTargetWord(p, raw));
 
     let sentence = '';
+    let paraNo = 0;
+    let sid = '';
+    let startOffset = 0;
+    let endOffset = 0;
+    const range = sel.getRangeAt(0);
     if (inListening) {
       sentence = (anchorEl?.closest?.('.lt-seg-text, .lt-en-p')?.textContent || paraA.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 260);
     } else {
-      const pNum = Number(paraA.dataset.para);
-      const p = passageById(currentPassageId);
-      sentence = (p?.paragraphs?.[pNum - 1] || '').slice(0, 260);
+      paraNo = Number(paraA.dataset.para || 0);
+      const sentEl = anchorEl?.closest?.('.sent') || focusEl?.closest?.('.sent');
+      sid = sentEl?.dataset?.sid || '';
+      const offs = computeSelectionOffsetsInPara(paraA, range);
+      startOffset = offs.startOffset;
+      endOffset = offs.endOffset;
+      sentence = (sentEl?.textContent || p?.paragraphs?.[paraNo - 1] || '').replace(/\s+/g, ' ').trim().slice(0, 260);
     }
-    pendingSelection = { phrase: raw, sentence };
 
-    const range = sel.getRangeAt(0);
+    // Populate optional evidence selector when in reading studio
+    const evGroup = document.getElementById('sel-ev-group');
+    const evSel = document.getElementById('sel-ev-q');
+    const addPhraseBtn = document.getElementById('sel-add-phrase');
+    const addWritingBtn = document.getElementById('sel-add-writing');
+
+    if (inStudio && p && evGroup && evSel) {
+      const qs = p.questions || [];
+      evSel.innerHTML = qs.map(q => `<option value="${q.no}">Q${q.no}</option>`).join('');
+      const defQ = evidenceTargetQ != null ? evidenceTargetQ : qs[0]?.no;
+      if (defQ != null) evSel.value = String(defQ);
+      evGroup.hidden = false;
+    } else if (evGroup) {
+      evGroup.hidden = true;
+    }
+    if (addPhraseBtn) addPhraseBtn.hidden = !allowPhraseCollect;
+    if (addWritingBtn) addWritingBtn.hidden = !allowPhraseCollect;
+
+    pendingSelection = { phrase: raw, sentence, paraNo, sid, startOffset, endOffset };
+
     const rect = range.getBoundingClientRect();
     if (!rect.width && !rect.height) { hideSelBar(); return; }
     document.getElementById('sel-preview').textContent = raw;
     selBar.hidden = false;
-    const bw = Math.min(440, selBar.offsetWidth || 320);
+    const bw = Math.min(480, selBar.offsetWidth || 340);
+    const bh = selBar.offsetHeight || 42;
     const left = Math.max(12, Math.min(rect.left + rect.width / 2 - bw / 2, window.innerWidth - bw - 12));
-    const top = rect.top > 56 ? rect.top - 46 : rect.bottom + 8;
+    const rawTop = rect.top > 56 ? rect.top - bh - 8 : rect.bottom + 8;
+    const top = Math.max(12, Math.min(rawTop, window.innerHeight - bh - 12));
     selBar.style.left = `${Math.round(left)}px`;
     selBar.style.top = `${Math.round(top)}px`;
   }
@@ -3612,8 +4666,8 @@
     {
       view: 'studio',
       target: '[data-tour="sop"]',
-      title: '跟着五步精读条走，一刷先开锁',
-      body: '一刷建议开启「🔒 考场锁查词」，逼自己闭卷限时作答并顺手标「稳 / 犹」；交卷后自动解锁查词、逐段译文与精读卡，沿着 ①→⑤ 逐项打勾就把精读闭环走透了。',
+      title: '默认「独立检测」，零泄底也能随时标证据',
+      body: '默认开启「📝 独立检测」防正常作答意外泄底（交卷前禁查词、禁题型标签、禁历史答案）；也可切「📖 学习模式」边查词边看分步提示。点「📌 标证据」或拖选原文句子可自然记录你的解题依据（完全可选）。',
       prefer: ['bottom', 'top'],
     },
     {
@@ -4011,19 +5065,54 @@
     }
   });
 
-  // Phrase selection floating toolbar listeners
+  // Phrase & Evidence selection floating toolbar listeners
+  document.getElementById('sel-add-evidence')?.addEventListener('click', () => {
+    if (!pendingSelection || view !== 'studio') return;
+    const qNo = Number(document.getElementById('sel-ev-q')?.value || evidenceTargetQ || 0);
+    if (!qNo) return;
+    const selCopy = { ...pendingSelection };
+    hideSelBar();
+    window.getSelection()?.removeAllRanges();
+    const res = bindEvidenceForQuestion(qNo, {
+      paraNo: selCopy.paraNo,
+      sid: selCopy.sid,
+      quote: selCopy.phrase,
+      startOffset: selCopy.startOffset,
+      endOffset: selCopy.endOffset,
+    }, false);
+    if (res) {
+      toast(`📌 已将所选片段标为 Q${qNo} 原文证据（${selCopy.sid || `第 ${selCopy.paraNo} 段`}）`);
+      renderKeepStudioScroll();
+    }
+  });
   document.getElementById('sel-add-phrase').addEventListener('click', () => {
     if (!pendingSelection) return;
+    if (view === 'studio' && isLookupBlockedNow(pendingSelection.phrase).blocked) {
+      hideSelBar();
+      toast('🔒 当前模式或词义题目标词交卷前禁止收词弹窗');
+      return;
+    }
     const { phrase, sentence } = pendingSelection;
     hideSelBar();
     window.getSelection()?.removeAllRanges();
+    if (view === 'studio' && !currentAttempt()) {
+      recordPreSubmitEvent(activeDraftForCurrent(), 'phrase_collect', phrase.slice(0, 60));
+    }
     openVocabModal(null, { word: phrase, sentence, writingTag: false });
   });
   document.getElementById('sel-add-writing').addEventListener('click', () => {
     if (!pendingSelection) return;
+    if (view === 'studio' && isLookupBlockedNow(pendingSelection.phrase).blocked) {
+      hideSelBar();
+      toast('🔒 当前模式或词义题目标词交卷前禁止收词弹窗');
+      return;
+    }
     const { phrase, sentence } = pendingSelection;
     hideSelBar();
     window.getSelection()?.removeAllRanges();
+    if (view === 'studio' && !currentAttempt()) {
+      recordPreSubmitEvent(activeDraftForCurrent(), 'phrase_collect', phrase.slice(0, 60));
+    }
     openVocabModal(null, { word: phrase, sentence, writingTag: true });
   });
   document.getElementById('sel-close').addEventListener('click', () => {
@@ -4032,7 +5121,7 @@
   });
 
   // Dismiss popovers & keyboard nav for Tour
-  document.getElementById('pop-close').addEventListener('click', () => { wordPop.hidden = true; });
+  document.getElementById('pop-close').addEventListener('click', () => { closeAndClearWordPop(); });
   document.addEventListener('keydown', e => {
     if (tourActive) {
       if (e.key === 'Escape') { e.preventDefault(); finishTour(false); }
@@ -4046,12 +5135,13 @@
       return;
     }
     if (e.key === 'Escape') {
-      if (!wordPop.hidden) wordPop.hidden = true;
+      if (!wordPop.hidden) closeAndClearWordPop();
       if (!selBar.hidden) hideSelBar();
+      if (evidenceTargetQ != null) { evidenceTargetQ = null; renderKeepStudioScroll(); }
     }
   });
   document.addEventListener('click', e => {
-    if (!wordPop.hidden && !e.target.closest('#word-pop') && !e.target.closest('.tok')) wordPop.hidden = true;
+    if (!wordPop.hidden && !e.target.closest('#word-pop') && !e.target.closest('.tok')) closeAndClearWordPop();
     if (!selBar.hidden && !e.target.closest('#sel-bar') && !e.target.closest('.para, .lt-transcript')) hideSelBar();
   });
 
@@ -4112,57 +5202,154 @@
       if (btn.dataset.viewJump) { setView(btn.dataset.viewJump); return; }
       if (btn.id === 'btn-import-pack') { document.getElementById('pack-file-input').click(); return; }
 
-      // Exam set ribbon controls
+      // Exam set ribbon controls (Category 4 guard: ALWAYS reset review UI flags on passage switch!)
       if (btn.dataset.setIdx !== undefined && activeSet) {
         activeSet.activeIndex = Number(btn.dataset.setIdx);
-        showIntensiveMode = false;
-        intensiveView = 'all';
-        activeEvidenceSid = null;
-        wordPop.hidden = true;
+        resetReviewUiState();
         saveReadingDraft();
         render();
         return;
       }
       if (btn.id === 'btn-submit-set') { submitActiveSet(); return; }
       if (btn.id === 'btn-restart-set' && activeSet) { startExamSet(activeSet.title, activeSet.passageIds, activeSet.difficulty); return; }
-      if (btn.id === 'btn-exit-set') { activeSet = null; clearReadingDraft(); setView('library'); return; }
+      if (btn.id === 'btn-exit-set') { activeSet = null; resetReviewUiState(); clearReadingDraft(); setView('library'); return; }
 
-      // Studio toolbar & SOP controls
-      if (btn.id === 'btn-exam-lock') {
-        examLockLookup = !examLockLookup;
-        try { localStorage.setItem('reading-exam-lock-v1', examLockLookup ? '1' : '0'); } catch {}
-        if (examLockLookup) { wordPop.hidden = true; hideSelBar(); }
-        toast(examLockLookup ? '🔒 已开启考场锁查词：交卷前专注盲读，交卷后自动解锁' : '🔓 已关闭考场锁查词，可随时点词/划短语');
+      // Studio Mode Switcher: 📝 独立检测 (default) vs 📖 学习模式
+      if (btn.dataset.examMode) {
+        if (currentAttempt()) return;
+        const nextMode = btn.dataset.examMode === 'study' ? 'study' : 'independent_test';
+        const prevMode = currentExamMode();
+        if (nextMode !== prevMode) {
+          if (activeSet) {
+            activeSet.examMode = nextMode;
+            for (const pid of activeSet.passageIds) {
+              if (activeSet.drafts[pid]) activeSet.drafts[pid].examMode = nextMode;
+            }
+          } else if (activeDraft) {
+            activeDraft.examMode = nextMode;
+          }
+          recordPreSubmitEvent(activeDraftForCurrent(), 'mode_switch', nextMode, { from: prevMode, to: nextMode });
+          if (nextMode === 'independent_test') {
+            closeAndClearWordPop();
+            hideSelBar();
+          }
+          saveReadingDraft();
+          toast(nextMode === 'independent_test'
+            ? '📝 已切至「独立检测」：交卷前严格零泄底（禁查词、禁提示、禁历史偷看）'
+            : '📖 已切至「学习模式」：可查非考点词、看分步提示并记录学习轨迹');
+          renderKeepStudioScroll();
+        }
+        return;
+      }
+      // Evidence Picker Controls (Optional per-question evidence sentence binding)
+      if (btn.dataset.evPickQ) {
+        const qn = Number(btn.dataset.evPickQ);
+        evidenceTargetQ = evidenceTargetQ === qn ? null : qn;
+        if (evidenceTargetQ != null) {
+          highlightMode = false;
+          closeAndClearWordPop();
+          toast(`📌 请点击左侧原文句子标为 Q${qn} 证据（可多选，再点取消）`);
+        }
         renderKeepStudioScroll();
+        return;
+      }
+      if (btn.id === 'btn-ev-pick-done') {
+        evidenceTargetQ = null;
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.dataset.evDelQ !== undefined && btn.dataset.evDelIdx !== undefined) {
+        removeEvidenceForQuestion(Number(btn.dataset.evDelQ), Number(btn.dataset.evDelIdx));
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.dataset.intBindEv) {
+        if (!currentAttempt() || evidenceTargetQ == null) return;
+        const sid = btn.dataset.intBindEv;
+        const pno = Number(btn.dataset.intBindPara || 0);
+        const pack = intensiveFor(currentPassageId);
+        const sentObj = pack?.paragraphs?.[pno - 1]?.sentences?.find(s => s.sid === sid);
+        if (sentObj) {
+          const res = bindEvidenceForQuestion(evidenceTargetQ, {
+            paraNo: pno,
+            sid,
+            quote: sentObj.en,
+            startOffset: 0,
+            endOffset: String(sentObj.en || '').length,
+          }, true);
+          if (res) toast(res.action === 'removed' ? `已取消 Q${evidenceTargetQ} 证据 ${sid}` : `📌 已补充 Q${evidenceTargetQ} 证据 ${sid}`);
+          renderKeepStudioScroll();
+        }
+        return;
+      }
+      // Study-mode ONLY step-by-step hint handler (strictly blocked in independent_test and after submit)
+      if (btn.dataset.hintQ) {
+        if (currentAttempt() || currentExamMode() !== 'study') {
+          toast('🔒 仅「📖 学习模式」在交卷前可使用分步提示');
+          return;
+        }
+        const draft = activeDraftForCurrent();
+        if (!draft) return;
+        const qn = Number(btn.dataset.hintQ);
+        draft.hintsShown ||= {};
+        const curLv = Number(draft.hintsShown[qn] || 0);
+        const nextLv = Math.min(2, curLv + 1);
+        if (nextLv !== curLv) {
+          draft.hintsShown[qn] = nextLv;
+          recordPreSubmitEvent(draft, 'hint_view', `Q${qn}`, { step: nextLv });
+          saveReadingDraft();
+          renderKeepStudioScroll();
+        }
         return;
       }
       if (btn.id === 'btn-grammar-studio') { openGrammarModal('tense'); return; }
       if (btn.dataset.sopStep) {
         const s = Number(btn.dataset.sopStep);
         const att = currentAttempt();
-        if (s === 1) { toast(att ? '✓ 已完成一刷交卷！' : '第一步：专心限时选出 5 题答案并标「稳/犹」，完成后点右下角交卷'); return; }
-        if (!att) { toast('请先完成第 ① 步闭卷限时交卷，再解锁后续精读步骤'); return; }
+        if (s === 1) { toast(att ? '✓ 已完成一刷交卷！' : '第一步：专心限时选出答案，完成后点右下角交卷（标证据与稳/犹均可选）'); return; }
+        if (!att) { toast('请先完成第 ① 步交卷，再解锁后续精读步骤'); return; }
         if (s === 2) { markSop('located'); toast('点击右栏错题/犹豫题上的「定位原文」并勾选错因标签'); renderKeepStudioScroll(); return; }
         if (s === 3) {
           if (intensiveFor(currentPassageId)) {
             showIntensiveMode = true;
             markSop('studied');
+            recordPostSubmitEvent(att, 'toggle_intensive', 'open');
             renderKeepStudioScroll();
             toast('已为你开启「📖 逐句精读模式」（逐句译文 + 句型拆解 + 题眼 + 一键加词本）');
           } else {
-            showStudyPack = true; showTranslations = true; markSop('studied'); renderKeepStudioScroll(); toast('已为你同时展开「精读卡」与「逐段译文」');
+            showStudyPack = true; showTranslations = true; markSop('studied');
+            recordPostSubmitEvent(att, 'toggle_study_pack', 'open');
+            recordPostSubmitEvent(att, 'toggle_trans', 'open');
+            renderKeepStudioScroll();
+            toast('已为你同时展开「精读卡」与「逐段译文」');
           }
           return;
         }
         if (s === 4) { toast('点击原文生词或拖选多词短语，收入「生词队列」；也可在精读卡一键「+ 收词」'); return; }
         if (s === 5) { markSop('synced'); syncWithGitHub(false); return; }
       }
-      if (btn.id === 'btn-toggle-trans') { showTranslations = !showTranslations; if (showTranslations) markSop('studied'); renderKeepStudioScroll(); return; }
-      if (btn.id === 'btn-toggle-study') { showStudyPack = !showStudyPack; if (showStudyPack) markSop('studied'); renderKeepStudioScroll(); return; }
+      // Category 3 hard handler guards: ALL review toggles require currentAttempt()!
+      if (btn.id === 'btn-toggle-trans') {
+        const att = currentAttempt();
+        if (!att) { toast('🔒 交卷后才可开启逐段译文'); return; }
+        showTranslations = !showTranslations;
+        if (showTranslations) { markSop('studied'); recordPostSubmitEvent(att, 'toggle_trans', 'open'); }
+        renderKeepStudioScroll();
+        return;
+      }
+      if (btn.id === 'btn-toggle-study') {
+        const att = currentAttempt();
+        if (!att) { toast('🔒 交卷后才可展开精读卡'); return; }
+        showStudyPack = !showStudyPack;
+        if (showStudyPack) { markSop('studied'); recordPostSubmitEvent(att, 'toggle_study_pack', 'open'); }
+        renderKeepStudioScroll();
+        return;
+      }
       if (btn.id === 'btn-toggle-intensive') {
-        if (!currentAttempt() || !intensiveFor(currentPassageId)) return;
+        const att = currentAttempt();
+        if (!att || !intensiveFor(currentPassageId)) { toast('🔒 交卷后才可开启逐句精读'); return; }
         showIntensiveMode = !showIntensiveMode;
-        if (showIntensiveMode) markSop('studied');
+        if (showIntensiveMode) { markSop('studied'); recordPostSubmitEvent(att, 'toggle_intensive', 'open'); }
         renderKeepStudioScroll();
         return;
       }
@@ -4172,9 +5359,11 @@
         return;
       }
       if (btn.id === 'btn-result-open-intensive') {
-        if (!currentAttempt() || !intensiveFor(currentPassageId)) return;
+        const att = currentAttempt();
+        if (!att || !intensiveFor(currentPassageId)) return;
         showIntensiveMode = true;
         markSop('studied');
+        recordPostSubmitEvent(att, 'toggle_intensive', 'open_from_result');
         render();
         requestAnimationFrame(() => {
           document.getElementById('intensive-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -4182,8 +5371,10 @@
         return;
       }
       if (btn.dataset.intView) {
-        if (!currentAttempt()) return;
+        const att = currentAttempt();
+        if (!att) return;
         intensiveView = btn.dataset.intView;
+        recordPostSubmitEvent(att, 'int_view_change', intensiveView);
         renderKeepStudioScroll();
         return;
       }
@@ -4197,6 +5388,7 @@
         return;
       }
       if (btn.dataset.intFoldAll) {
+        if (!currentAttempt()) return;
         const pack = intensiveFor(currentPassageId);
         if (!pack) return;
         const set = intensiveOpenParas[currentPassageId] || (intensiveOpenParas[currentPassageId] = new Set());
@@ -4208,14 +5400,23 @@
         return;
       }
       if (btn.dataset.intReveal) {
+        const att = currentAttempt();
+        if (!att) return;
         const sid = btn.dataset.intReveal;
         const set = intensiveRevealedSents[currentPassageId] || (intensiveRevealedSents[currentPassageId] = new Set());
-        if (set.has(sid)) set.delete(sid);
-        else set.add(sid);
+        const revealing = !set.has(sid);
+        if (revealing) {
+          set.add(sid);
+          recordPostSubmitEvent(att, 'int_reveal', sid);
+        } else {
+          set.delete(sid);
+        }
         renderKeepStudioScroll();
         return;
       }
       if (btn.dataset.intRevealAll) {
+        const att = currentAttempt();
+        if (!att) return;
         const pack = intensiveFor(currentPassageId);
         if (!pack) return;
         const set = intensiveRevealedSents[currentPassageId] || (intensiveRevealedSents[currentPassageId] = new Set());
@@ -4224,15 +5425,18 @@
           for (const pr of (pack.paragraphs || [])) {
             for (const s of (pr.sentences || [])) set.add(s.sid);
           }
+          recordPostSubmitEvent(att, 'int_reveal_all', 'show');
         }
         renderKeepStudioScroll();
         return;
       }
       if (btn.dataset.intSpeak) {
+        if (!currentAttempt()) return;
         speakWord(btn.dataset.intSpeak, 'en-US');
         return;
       }
       if (btn.dataset.intAddWord) {
+        if (!currentAttempt()) return;
         const word = btn.dataset.intAddWord;
         const meaning = btn.dataset.intAddMeaning || '';
         const note = btn.dataset.intAddNote || '';
@@ -4248,6 +5452,7 @@
         return;
       }
       if (btn.dataset.intJumpQ) {
+        if (!currentAttempt()) return;
         const qCard = document.getElementById(`q-card-${btn.dataset.intJumpQ}`);
         if (qCard) {
           document.querySelectorAll('.q-card.jump-hit').forEach(el => el.classList.remove('jump-hit'));
@@ -4258,7 +5463,8 @@
         return;
       }
       if (btn.dataset.locateSent) {
-        if (!currentAttempt() || !intensiveFor(currentPassageId)) return;
+        const att = currentAttempt();
+        if (!att || !intensiveFor(currentPassageId)) return;
         const sid = btn.dataset.locateSent;
         const mPara = /^P(\d+)S/i.exec(sid);
         showIntensiveMode = true;
@@ -4270,6 +5476,7 @@
         }
         activeEvidenceSid = sid;
         markSop('located');
+        recordPostSubmitEvent(att, 'locate_sent', sid);
         render();
         requestAnimationFrame(() => {
           const el = document.getElementById(`int-sent-${sid}`);
@@ -4277,24 +5484,38 @@
         });
         return;
       }
-      if (btn.id === 'btn-toggle-rguide') { showReadingGuide = !showReadingGuide; renderKeepStudioScroll(); return; }
+      if (btn.id === 'btn-toggle-rguide') {
+        if (!currentAttempt()) return;
+        showReadingGuide = !showReadingGuide;
+        renderKeepStudioScroll();
+        return;
+      }
       if (btn.id === 'btn-rguide-open-study') {
+        const att = currentAttempt();
+        if (!att) return;
         if (intensiveFor(currentPassageId)) {
-          showIntensiveMode = true; markSop('studied'); render();
+          showIntensiveMode = true; markSop('studied');
+          recordPostSubmitEvent(att, 'toggle_intensive', 'open_from_guide');
+          render();
           requestAnimationFrame(() => document.getElementById('intensive-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
           toast('已在左侧开启「📖 逐句精读模式」');
         } else {
-          showStudyPack = true; showTranslations = true; markSop('studied'); renderKeepStudioScroll(); toast('已在左侧为你展开本篇「精读卡（长难句/替换）」与「逐段译文」');
+          showStudyPack = true; showTranslations = true; markSop('studied');
+          recordPostSubmitEvent(att, 'toggle_study_pack', 'open_from_guide');
+          recordPostSubmitEvent(att, 'toggle_trans', 'open_from_guide');
+          renderKeepStudioScroll();
+          toast('已在左侧为你展开本篇「精读卡（长难句/替换）」与「逐段译文」');
         }
         return;
       }
       if (btn.id === 'btn-rguide-sync') { markSop('synced'); syncWithGitHub(false); return; }
       if (btn.id === 'mode-lookup') { highlightMode = false; renderKeepStudioScroll(); return; }
-      if (btn.id === 'mode-hl') { highlightMode = true; wordPop.hidden = true; hideSelBar(); renderKeepStudioScroll(); return; }
+      if (btn.id === 'mode-hl') { highlightMode = true; evidenceTargetQ = null; closeAndClearWordPop(); hideSelBar(); renderKeepStudioScroll(); return; }
       if (btn.id === 'font-dec') { fontSize = Math.max(14, fontSize - 2); renderKeepStudioScroll(); return; }
       if (btn.id === 'font-inc') { fontSize = Math.min(26, fontSize + 2); renderKeepStudioScroll(); return; }
       if (btn.id === 'btn-submit-passage') { submitCurrentPassage(); return; }
       if (btn.dataset.spAddWord) {
+        if (!currentAttempt()) return;
         addWordRecord(btn.dataset.spAddWord, btn.dataset.spAddGloss || '', '', false);
         markSop('collected');
         toast(`已将「${btn.dataset.spAddWord}」加入生词队列`);
@@ -4302,11 +5523,27 @@
         return;
       }
 
-      // Question answering & review
+      // Question answering (tracks firstChosen, choiceHistory with session-internal seq, changeCount)
       if (btn.dataset.chooseQ) {
         const draft = activeDraftForCurrent();
         if (!draft || currentAttempt()) return;
-        draft.answers[Number(btn.dataset.chooseQ)] = Number(btn.dataset.chooseOpt);
+        const qNo = Number(btn.dataset.chooseQ);
+        const optIdx = Number(btn.dataset.chooseOpt);
+        const prevOpt = draft.answers[qNo];
+        if (prevOpt === optIdx) return;
+        const { at, seq } = nextDraftEventMeta(draft);
+        if (draft.firstChoiceAt == null) draft.firstChoiceAt = at;
+        draft.firstAnswers ||= {};
+        if (draft.firstAnswers[qNo] === undefined) draft.firstAnswers[qNo] = optIdx;
+        draft.choiceHistory ||= {};
+        draft.choiceHistory[qNo] ||= [];
+        draft.choiceHistory[qNo].push({
+          from: prevOpt === undefined ? null : Number(prevOpt),
+          to: optIdx,
+          at,
+          seq,
+        });
+        draft.answers[qNo] = optIdx;
         saveReadingDraft();
         renderKeepStudioScroll();
         return;
@@ -4321,7 +5558,10 @@
         return;
       }
       if (btn.dataset.locatePara) {
+        const att = currentAttempt();
+        if (!att) { toast('🔒 交卷后才可定位原文证据段'); return; }
         markSop('located');
+        recordPostSubmitEvent(att, 'locate_para', `P${btn.dataset.locatePara}`);
         highlightEvidencePara(btn.dataset.locatePara);
         return;
       }
@@ -4342,11 +5582,15 @@
         return;
       }
 
-      // Mistakes Notebook Actions (Reading + Listening)
+      // Mistakes Notebook Actions (Reading + Listening) — guarded against locked unsubmitted passages
       if (btn.dataset.mSource) { mistakeSource = btn.dataset.mSource; render(); return; }
       if (btn.dataset.mFilter) { mistakeFilter = btn.dataset.mFilter; render(); return; }
       if (btn.dataset.jumpEvidence) {
         const [pid, pno] = btn.dataset.jumpEvidence.split(':');
+        if (isPassageLocked(pid)) {
+          toast('🔒 该篇正在检测作答中，交卷后才可定位历史证据段');
+          return;
+        }
         startPassage(pid, Number(pno));
         return;
       }
@@ -4364,6 +5608,8 @@
       }
       if (btn.dataset.toggleMastered) {
         const k = btn.dataset.toggleMastered;
+        const pidFromKey = !k.startsWith('listen:') ? k.split(':')[0] : '';
+        if (pidFromKey && isPassageLocked(pidFromKey)) return;
         state.reading.masteredMistakes ||= {};
         if (state.reading.masteredMistakes[k]) delete state.reading.masteredMistakes[k];
         else state.reading.masteredMistakes[k] = Date.now();
@@ -4375,6 +5621,7 @@
       }
       if (btn.dataset.mErrAtt) {
         const att = state.reading.attempts.find(a => a.id === btn.dataset.mErrAtt);
+        if (att && isPassageLocked(att.passageId)) return;
         const item = att?.items.find(x => x.no === Number(btn.dataset.mErrQ));
         if (item) {
           const tag = btn.dataset.mErrTag;
@@ -4414,8 +5661,10 @@
       if (btn.dataset.vFilter) { vocabFilter = btn.dataset.vFilter; render(); return; }
       if (btn.id === 'btn-vocab-add') { openVocabModal(null); return; }
       if (btn.id === 'btn-vocab-copy-csv') {
-        const lines = activeQueue().map(x => `${x.word}\t${x.gloss || ''}${x.sentence ? `\t${x.sentence}` : ''}`);
-        if (!lines.length) { toast('生词队列还是空的'); return; }
+        const lines = activeQueue()
+          .filter(x => !isWordShieldedByLockedPassages(x.word, x.passageId))
+          .map(x => `${x.word}\t${x.gloss || ''}${x.sentence ? `\t${x.sentence}` : ''}`);
+        if (!lines.length) { toast('当前没有可复制的生词记录（作答中篇目关联词条已屏蔽）'); return; }
         navigator.clipboard?.writeText(lines.join('\n')).then(() => toast(`已复制 ${lines.length} 条，可直接粘贴进手机「导入词表」`)).catch(() => toast('复制失败，请检查剪贴板权限'));
         return;
       }
@@ -4485,12 +5734,17 @@
         ghConfig.token = document.getElementById('gh-token')?.value.trim() || '';
         authWarnShown = false;
         syncAuthErrorMsg = '';
+        syncLastErrorMsg = '';
         saveGh();
         syncWithGitHub(false);
         return;
       }
       if (btn.id === 'btn-run-ai') { runAiDiagnosis(); return; }
       if (btn.id === 'btn-copy-pack') {
+        if (activeLockedPassageIds().size) {
+          toast('🔒 当前有未交卷篇目，为防泄底请在交卷后再复制诊断包');
+          return;
+        }
         const payload = buildDiagnosticPayload();
         const txt = `【大屏阅读 × 六级听力 × 手机词汇联合诊断包｜${payload.examProfile.label}】\n` + JSON.stringify(payload, null, 2);
         copyTextReliable(txt).then(() => toast('已复制完整诊断包（含听力+阅读+词汇），可直接粘贴给 GPT/Claude/Antigravity')).catch(() => toast('浏览器阻止了剪贴板访问，请检查权限'));
@@ -4504,6 +5758,7 @@
           vocab: state.vocab,
           reading: state.reading,
           listening: state.listening,
+          suspectedDuplicates: Array.isArray(state.suspectedDuplicates) ? state.suspectedDuplicates : [],
           ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}),
           customPassages: state.customPassages || [],
           lastAiReport: state.lastAiReport || '',
@@ -4523,7 +5778,7 @@
       return;
     }
 
-    // Paragraph highlight OR word tap lookup (works in both plain .para and intensive .int-sent-en)
+    // Paragraph highlight, sentence evidence picking, OR word tap lookup
     const paraEl = e.target.closest('.para');
     if (paraEl && view === 'studio') {
       const pNum = Number(paraEl.dataset.para);
@@ -4537,15 +5792,43 @@
         renderKeepStudioScroll();
         return;
       }
+      // Optional natural per-question evidence sentence tap
+      if (evidenceTargetQ != null) {
+        const selTxt = (window.getSelection()?.toString() || '').trim();
+        if (/\s/.test(selTxt) && selTxt.length >= 4) return;
+        const sentEl = e.target.closest('.sent');
+        if (sentEl) {
+          const p = passageById(currentPassageId);
+          const sents = splitParagraphSentences(p, pNum - 1);
+          const sid = sentEl.dataset.sid || '';
+          const sentObj = sents.find(s => s.sid === sid) || {
+            paraNo: pNum,
+            sid,
+            text: (sentEl.textContent || '').replace(/Q\d+/g, '').trim(),
+            startOffset: Number(sentEl.dataset.start || 0),
+            endOffset: Number(sentEl.dataset.end || 0),
+          };
+          const res = bindEvidenceForQuestion(evidenceTargetQ, {
+            paraNo: pNum,
+            sid: sentObj.sid,
+            quote: sentObj.text,
+            startOffset: sentObj.startOffset,
+            endOffset: sentObj.endOffset,
+          }, true);
+          if (res) {
+            toast(res.action === 'removed'
+              ? `已取消 Q${evidenceTargetQ} 证据句 ${sentObj.sid}`
+              : `📌 已将 ${sentObj.sid} 标为 Q${evidenceTargetQ} 证据句（可继续多选）`);
+            renderKeepStudioScroll();
+          }
+          return;
+        }
+      }
       const tokEl = e.target.closest('.tok');
       if (tokEl) {
         // Ignore single-word click if user just dragged to select a multi-word phrase
         const selTxt = (window.getSelection()?.toString() || '').trim();
         if (/\s/.test(selTxt) && selTxt.length >= 4) return;
-        if (examLockLookup && !currentAttempt()) {
-          toast('🔒 考场锁查词已开启：先限时做完，交卷后自动解锁（点上方锁按钮可关闭）');
-          return;
-        }
         const p = passageById(currentPassageId);
         openWordPop(tokEl.dataset.tok, p?.paragraphs?.[pNum - 1] || '');
       }
@@ -4554,6 +5837,18 @@
       const tokEl = intSentEl ? e.target.closest('.tok') : null;
       if (tokEl) {
         openWordPop(tokEl.dataset.tok, intSentEl.textContent || '');
+      }
+    }
+  });
+
+  // Category 1 guard: prevent long-press context menu word lookup leakage inside passage during pre-submit independent_test
+  mainEl.addEventListener('contextmenu', e => {
+    if (view === 'studio' && !currentAttempt() && e.target.closest('.para')) {
+      const tokEl = e.target.closest('.tok');
+      const raw = tokEl?.dataset?.tok || (window.getSelection()?.toString() || '').trim();
+      if (isLookupBlockedNow(raw).blocked) {
+        e.preventDefault();
+        closeAndClearWordPop();
       }
     }
   });
@@ -4573,6 +5868,7 @@
       const gridEl = document.getElementById('lib-grid');
       if (gridEl) gridEl.innerHTML = renderLibraryCards();
     } else if (e.target.dataset.pnotePara) {
+      if (!currentAttempt() && currentExamMode() === 'independent_test' && attemptsFor(currentPassageId).length > 0) return;
       const pno = Number(e.target.dataset.pnotePara);
       state.reading.paraNotes ||= {};
       state.reading.paraNotes[currentPassageId] ||= {};
@@ -4616,6 +5912,7 @@
       if (item) { item.note = e.target.value; att.updatedAt = Date.now(); saveState(); markDirty('reading-note'); }
     } else if (e.target.dataset.mNoteAtt) {
       const att = state.reading.attempts.find(a => a.id === e.target.dataset.mNoteAtt);
+      if (att && isPassageLocked(att.passageId)) return;
       const item = att?.items.find(x => x.no === Number(e.target.dataset.mNoteQ));
       if (item) { item.note = e.target.value; att.updatedAt = Date.now(); saveState(); markDirty('mistake-reading-note'); }
     } else if (e.target.dataset.mlNoteAtt) {
@@ -4653,11 +5950,12 @@
     if (!file) return;
     try {
       const remote = JSON.parse(await file.text());
-      const merged = SyncModel.mergeBundles({ profile: state.profile, vocab: state.vocab, reading: state.reading, listening: state.listening, ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}) }, remote);
+      const merged = SyncModel.mergeBundles({ profile: state.profile, vocab: state.vocab, reading: state.reading, listening: state.listening, suspectedDuplicates: state.suspectedDuplicates || [], ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}) }, remote);
       state.profile = merged.profile;
       state.vocab = merged.vocab;
       state.reading = Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, merged.reading);
       state.listening = Object.assign({ attempts: [] }, merged.listening);
+      state.suspectedDuplicates = Array.isArray(merged.suspectedDuplicates) ? merged.suspectedDuplicates : [];
       state.examLiveBrief = merged.examLiveBrief || null;
       if (Array.isArray(remote.customPassages) && remote.customPassages.length) {
         const cpMap = new Map((state.customPassages || []).map(p => [p.id, p]));
@@ -4684,6 +5982,7 @@
     state, saveState, markDirty, toast, esc, openWordPop, openVocabModal, openEssayModal,
     addWordRecord, updateBadges, syncWithGitHub, collectedSet, buildDiagnosticPayload,
     speakWord, stopWordSpeech, buildSpeechUrls,
+    deviceId: currentDeviceId,
     copyText: copyTextReliable,
     rerender: () => render(),
     rerenderKeepScroll: () => renderKeepScroll(),
