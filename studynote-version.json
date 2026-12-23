@@ -1,12 +1,14 @@
 {
-  "versionCode": 5,
-  "versionName": "2.0.1",
+  "versionCode": 6,
+  "versionName": "2.1.0",
   "packageName": "com.darks.study.studynote",
-  "sizeBytes": 131684,
-  "sha256": "4cd18cb70d759e7b191b147f8274c43c750f1a1e1fefa9e218a463f1a7d412ae",
+  "sizeBytes": 168548,
+  "sha256": "0fa1fed2178177eb334547bb99a7a51a206d649d9a46a3222ab7a91bb78826cf",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseNotes": "红队实测修复：云端同步差集自动清理退役六级幽灵卡并净化英语一分区 + AI助教跨学科严格隔离 + 并发落盘原子锁与今日净学时精准校准 + 书架全本/笔迹页灵活导出",
-  "notes": "红队实测修复：云端同步差集自动清理退役六级幽灵卡并净化英语一分区 + AI助教跨学科严格隔离 + 并发落盘原子锁与今日净学时精准校准 + 书架全本/笔迹页灵活导出",
-  "publishedAt": "2026-12-21T08:22:36Z"
+  "releaseTag": "studynote-v2.1.0",
+  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/studynote-v2.1.0",
+  "releaseNotes": "v2.1.0 双向批改闭环升级：三轴状态模型（传输/批改/学习）+ 不可变队列快照与幂等续传 + 逐页/逐区增量 diff（支持订正与擦空回传）+ 原页面归一化红笔只读覆盖层（一键显隐不误擦）+ 交卷前后访问边界与活跃用时精准记录",
+  "notes": "v2.1.0 双向批改闭环升级：三轴状态模型（传输/批改/学习）+ 不可变队列快照与幂等续传 + 逐页/逐区增量 diff（支持订正与擦空回传）+ 原页面归一化红笔只读覆盖层（一键显隐不误擦）+ 交卷前后访问边界与活跃用时精准记录",
+  "publishedAt": "2026-12-23T14:15:00Z"
 }
