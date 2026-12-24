@@ -1,14 +1,14 @@
 {
-  "versionCode": 30,
-  "versionName": "4.2.0",
+  "versionCode": 31,
+  "versionName": "4.3.0",
   "packageName": "com.darks.study.cet6cards",
-  "sizeBytes": 6580334,
-  "sha256": "201bc7a0fb35bb086278c4caf37c92af00f836e914b48640fdfe33e7d5c5af6d",
+  "sizeBytes": 6707381,
+  "sha256": "b37c949db3bd54c4bc44cbf8d95bba25f6f2d4cfc53b511fca93fadebec86ecc",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseTag": "v4.2.0",
-  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.2.0",
-  "releaseNotes": "v4.2.0 能力分记与跨端同步强化：FSRS 核心零改动保留全部记忆 + 选择识别/主动回忆/语境判断三类能力独立统计 + 轻量高危词短答回忆抽测（AI结合同义批改）+ 跨端可证去重与疑似重复留待核 + 平摊逾期不覆写实学进度 + 本机词源差异显式提示 + 本地备份支持 newSyllabus",
-  "notes": "v4.2.0 能力分记与跨端同步强化：FSRS 核心零改动保留全部记忆 + 选择识别/主动回忆/语境判断三类能力独立统计 + 轻量高危词短答回忆抽测（AI结合同义批改）+ 跨端可证去重与疑似重复留待核 + 平摊逾期不覆写实学进度 + 本机词源差异显式提示 + 本地备份支持 newSyllabus",
-  "publishedAt": "2026-12-23T14:15:00Z"
+  "releaseTag": "v4.3.0",
+  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.3.0",
+  "releaseNotes": "v4.3.0 今日课程主入口、词卡评分纠偏与多语境词义保留：82天今日课程（北京时间定位）+ 诚实四档评分文案、评前隐藏间隔、评后展示真实FSRS间隔并支持撤销 + 独立「想早点再练」偏好（零FSRS漂移）+ 多语境词义保留（5组同义辨析集群与精读台同步）+ 盲听问题标注 + sync-model.js 跨端严格一致",
+  "notes": "v4.3.0 今日课程主入口、词卡评分纠偏与多语境词义保留：82天今日课程（北京时间定位）+ 诚实四档评分文案、评前隐藏间隔、评后展示真实FSRS间隔并支持撤销 + 独立「想早点再练」偏好（零FSRS漂移）+ 多语境词义保留（5组同义辨析集群与精读台同步）+ 盲听问题标注 + sync-model.js 跨端严格一致",
+  "publishedAt": "2026-12-24T13:05:39Z"
 }

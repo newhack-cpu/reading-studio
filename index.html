@@ -19,6 +19,9 @@
   <script defer src="listening-bank.js"></script>
   <script defer src="listening.js"></script>
   <script defer src="live-coach.js"></script>
+  <script defer src="course-index-public.js"></script>
+  <script defer src="cs408-lab.js"></script>
+  <script defer src="today-course.js"></script>
   <script defer src="reading.js"></script>
 </head>
 <body>
@@ -29,7 +32,10 @@
       <h1>手机也能刷真题、看逐句精读与练听力！</h1>
       <p>手机端已完整适配<strong>「阅读与逐句精读台」（2012–2015 考研英一交卷自动解锁逐句翻译、句型拆解与一键加词本）</strong>与<strong>「六级听力精听台」</strong>，生词经 GitHub 私有库同步回手机词卡。</p>
       <div style="margin:18px 0 10px">
-        <button type="button" class="solid-sm" id="btn-phone-reading" style="width:100%;min-height:46px;font-size:15px">📖 手机进入「阅读与逐句精读台」</button>
+        <button type="button" class="solid-sm" id="btn-phone-today" style="width:100%;min-height:46px;font-size:15px">📅 手机进入「今日课程」（82 天主线 + 机制实验）</button>
+      </div>
+      <div style="margin:0 0 10px">
+        <button type="button" class="ghost-sm" id="btn-phone-reading" style="width:100%;min-height:44px;font-size:14.5px">📖 手机进入「阅读与逐句精读台」</button>
       </div>
       <div style="margin:0 0 10px">
         <button type="button" class="ghost-sm" id="btn-phone-listen" style="width:100%;min-height:44px;font-size:14.5px">🎧 手机进入「六级听力精听台」</button>
@@ -66,8 +72,10 @@
         </div>
       </div>
       <nav class="top-tabs" role="tablist" data-tour="nav">
+        <button type="button" class="top-tab" data-view="today" aria-selected="false">今日课程</button>
         <button type="button" class="top-tab" data-view="library" aria-selected="true">阅读题库</button>
         <button type="button" class="top-tab" data-view="studio" aria-selected="false">正在精读</button>
+        <button type="button" class="top-tab" data-view="lab" aria-selected="false">机制实验</button>
         <button type="button" class="top-tab" data-view="listening" aria-selected="false">六级听力</button>
         <button type="button" class="top-tab" data-view="mistakes" aria-selected="false">错题本 <span id="mistake-badge" class="tab-badge warn-badge">0</span></button>
         <button type="button" class="top-tab" data-view="vocab" aria-selected="false">生词队列 <span id="vocab-badge" class="tab-badge">0</span></button>

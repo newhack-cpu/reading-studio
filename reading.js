@@ -238,7 +238,7 @@
   const rawState = loadJson(STORAGE_KEY, {});
   const state = {
     profile: Object.assign({ examTrack: 'kaoyan1', examDate: '2027-12-18', updatedAt: 0 }, rawState.profile || {}),
-    vocab: Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [] }, rawState.vocab || {}),
+    vocab: Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [], earlyReviewPrefs: {} }, rawState.vocab || {}),
     reading: Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, rawState.reading || {}),
     listening: Object.assign({ attempts: [] }, rawState.listening || {}),
     suspectedDuplicates: Array.isArray(rawState.suspectedDuplicates) ? rawState.suspectedDuplicates : [],
@@ -1480,7 +1480,7 @@
       };
       const merged = SyncModel.mergeBundles(localBundle, remote);
       state.profile = merged.profile;
-      state.vocab = merged.vocab;
+      state.vocab = Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [], earlyReviewPrefs: {} }, merged.vocab || {});
       state.reading = Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, merged.reading);
       state.listening = Object.assign({ attempts: [] }, merged.listening);
       state.suspectedDuplicates = Array.isArray(merged.suspectedDuplicates) ? merged.suspectedDuplicates : [];
@@ -1875,25 +1875,70 @@
     wordPop.hidden = false;
   }
 
-  function addWordRecord(word, gloss, sentence = '', writingTag = false) {
+  function mergeRecordCollectedSenses(prevSenses, newSenseObj) {
+    const existing = Array.isArray(prevSenses) ? prevSenses : [];
+    if (!newSenseObj || !String(newSenseObj.targetSense || '').trim()) return existing;
+    if (SyncModel.mergeCollectedSenses) {
+      return SyncModel.mergeCollectedSenses(existing, [newSenseObj]);
+    }
+    const clean = {
+      senseKey: `${newSenseObj.relationType || 'reading_context'}|${SyncModel.normWord(newSenseObj.sourceWord || '')}|${SyncModel.normWord(newSenseObj.pos || '')}|${String(newSenseObj.targetSense || '').trim().toLowerCase().slice(0, 48)}`,
+      pos: String(newSenseObj.pos || '').trim().slice(0, 24),
+      targetSense: String(newSenseObj.targetSense || '').trim().slice(0, 240),
+      phraseOrExample: String(newSenseObj.phraseOrExample || '').trim().slice(0, 240),
+      zhExample: String(newSenseObj.zhExample || '').trim().slice(0, 240),
+      sourceWord: String(newSenseObj.sourceWord || '').trim().slice(0, 80),
+      contextLocation: String(newSenseObj.contextLocation || '').trim().slice(0, 160),
+      relationType: newSenseObj.relationType || 'reading_context',
+      sourceVersion: newSenseObj.sourceVersion || 'reading-studio-v24',
+      collectedAt: Number(newSenseObj.collectedAt || Date.now()),
+      updatedAt: Number(newSenseObj.updatedAt || Date.now()),
+      device: String(newSenseObj.device || currentDeviceId()).slice(0, 40),
+      archived: false,
+    };
+    const byKey = new Map(existing.filter(Boolean).map(x => [x.senseKey || `${x.relationType}|${x.targetSense}`, x]));
+    byKey.set(clean.senseKey, clean);
+    return [...byKey.values()].slice(0, 12);
+  }
+
+  function addWordRecord(word, gloss, sentence = '', writingTag = false, senseCtx = null) {
     const key = SyncModel.normWord(word);
     const matched = wordByKey.get(key);
     const queue = state.vocab.collectedQueue ||= [];
     const idx = queue.findIndex(x => SyncModel.normWord(x.word) === key);
+    const prevRec = idx >= 0 ? queue[idx] : null;
     const now = Date.now();
+    const resolvedGloss = gloss || matched?.glosses?.[0] || matched?.cetGlosses?.[0] || matched?.cet4Glosses?.[0] || '阅读生词';
+    const srcPassage = currentPassageId ? passageById(currentPassageId) : null;
+    const senseEntry = {
+      pos: senseCtx?.pos || matched?.pos || '',
+      targetSense: senseCtx?.targetSense || resolvedGloss,
+      phraseOrExample: senseCtx?.phraseOrExample || sentence || '',
+      zhExample: senseCtx?.zhExample || '',
+      sourceWord: senseCtx?.sourceWord || currentPassageId || '',
+      contextLocation: senseCtx?.contextLocation || (srcPassage ? srcPassage.title : (view === 'listening' ? '六级听力精听台' : '阅读精读台')),
+      relationType: senseCtx?.relationType || (currentPassageId || view === 'listening' ? 'reading_context' : 'user_note'),
+      sourceVersion: 'reading-studio-v24',
+      collectedAt: now,
+      updatedAt: now,
+      device: currentDeviceId(),
+      archived: false,
+    };
+    const mergedSenses = mergeRecordCollectedSenses(prevRec?.collectedSenses, senseEntry);
     const record = {
       word: matched ? matched.word : word,
       id: matched ? String(matched.id) : `w:${key}`,
-      gloss: gloss || matched?.glosses?.[0] || matched?.cetGlosses?.[0] || matched?.cet4Glosses?.[0] || '阅读生词',
-      passageId: currentPassageId || '',
+      gloss: resolvedGloss,
+      passageId: currentPassageId || (prevRec && !prevRec.deleted ? prevRec.passageId : '') || '',
       sentence: (sentence || '').slice(0, 220),
-      writingTag: Boolean(writingTag || (!queue[idx]?.deleted && queue[idx]?.writingTag)),
-      collectedAt: now,
+      writingTag: Boolean(writingTag || (!prevRec?.deleted && prevRec?.writingTag)),
+      collectedSenses: mergedSenses,
+      collectedAt: (prevRec && !prevRec.deleted && prevRec.collectedAt) ? prevRec.collectedAt : now,
       updatedAt: now,
       consumedOnPhone: false,
       deleted: false,
     };
-    if (idx >= 0) queue[idx] = { ...queue[idx], ...record };
+    if (idx >= 0) queue[idx] = { ...prevRec, ...record };
     else queue.unshift(record);
     saveState();
     markDirty('collect-word');
@@ -1931,7 +1976,15 @@
       return;
     }
 
-    addWordRecord(entry.word, firstGloss, sentence, writingTag);
+    const srcPassage = currentPassageId ? passageById(currentPassageId) : null;
+    addWordRecord(entry.word, firstGloss, sentence, writingTag, {
+      pos: entry.pos || '',
+      targetSense: firstGloss,
+      phraseOrExample: sentence || '',
+      sourceWord: currentPassageId || '',
+      contextLocation: srcPassage ? srcPassage.title : (view === 'listening' ? '六级听力精听台' : '阅读精读台'),
+      relationType: 'reading_context',
+    });
     toast(writingTag ? `已将「${entry.word}」标为写作语料并加入生词队列` : `已加入「${entry.word}」到生词队列`);
     document.getElementById('pop-collect').textContent = '✓ 已在队列（再点移出）';
     if (view === 'studio') {
@@ -1988,19 +2041,36 @@
     const idx = queue.findIndex(x => SyncModel.normWord(x.word) === (editingVocabKey || key));
     const now = Date.now();
     const wasActive = idx >= 0 && !queue[idx].deleted;
+    const prevRec = idx >= 0 ? queue[idx] : null;
+    const resolvedGloss = gloss || matched?.glosses?.[0] || matched?.cetGlosses?.[0] || matched?.cet4Glosses?.[0] || '短语 / 自定义笔记';
+    const srcPassage = currentPassageId ? passageById(currentPassageId) : null;
+    const mergedSenses = mergeRecordCollectedSenses(prevRec?.collectedSenses, {
+      pos: matched?.pos || '',
+      targetSense: resolvedGloss,
+      phraseOrExample: sentence || '',
+      sourceWord: currentPassageId || (wasActive ? (prevRec?.passageId || '') : ''),
+      contextLocation: srcPassage ? srcPassage.title : (wasActive && prevRec?.passageId ? prevRec.passageId : '手动添加'),
+      relationType: currentPassageId ? 'reading_context' : 'user_note',
+      sourceVersion: 'reading-studio-v24',
+      collectedAt: now,
+      updatedAt: now,
+      device: currentDeviceId(),
+      archived: false,
+    });
     const entry = {
       word,
       id: matched ? String(matched.id) : `w:${key}`,
-      gloss: gloss || matched?.glosses?.[0] || matched?.cetGlosses?.[0] || matched?.cet4Glosses?.[0] || '短语 / 自定义笔记',
+      gloss: resolvedGloss,
       passageId: wasActive ? (queue[idx].passageId || '') : (currentPassageId || '手动添加'),
       sentence,
       writingTag,
+      collectedSenses: mergedSenses,
       collectedAt: wasActive ? (queue[idx].collectedAt || now) : now,
       updatedAt: now,
       consumedOnPhone: wasActive ? Boolean(queue[idx].consumedOnPhone) : false,
       deleted: false,
     };
-    if (idx >= 0) queue[idx] = { ...queue[idx], ...entry };
+    if (idx >= 0) queue[idx] = { ...prevRec, ...entry };
     else queue.unshift(entry);
     markSop('collected');
     saveState();
@@ -2066,6 +2136,120 @@
     if (locatePara && currentAttempt()) {
       requestAnimationFrame(() => highlightEvidencePara(locatePara));
     }
+  }
+
+  let currentLabId = 'm08_integral_meaning';
+
+  function openLab(labId = 'm08_integral_meaning', dateStr = '') {
+    if (tourInvite && !tourInvite.hidden) dismissInvite();
+    const allowed = Array.isArray(SyncModel.ALLOWED_LAB_IDS) ? SyncModel.ALLOWED_LAB_IDS : [];
+    const validId = (labId && (!allowed.length || allowed.includes(labId)) && window.CS408Lab?.LAB_BY_ID?.[labId])
+      ? labId
+      : 'm08_integral_meaning';
+    currentLabId = validId;
+    if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      window.TodayCourseView?.setSelectedDate?.(dateStr);
+    }
+    window.CS408Lab?.selectLab?.(validId);
+    setView('lab');
+  }
+
+  function openReadingDeepLink({ passageId = '', stage = 'first_attempt', mode = 'independent_test', date = '' } = {}) {
+    if (tourInvite && !tourInvite.hidden) dismissInvite();
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      window.TodayCourseView?.setSelectedDate?.(date);
+    }
+    const p = passageById(passageId);
+    if (!p) {
+      toast('未找到对应阅读篇目，已打开阅读题库');
+      setView('library');
+      return false;
+    }
+    const prev = attemptsFor(p.id)[0] || null;
+    const requestedPostStage = stage === 'intensive' || stage === 'review';
+    const requestedStudy = mode === 'study';
+
+    // HARD ANTI-SPOILER GUARD: Never allow intensive/review/study bypass before independent first attempt is submitted!
+    if (!prev) {
+      startPassage(p.id);
+      if (activeDraft && activeDraft.passageId === p.id && !activeDraft.submittedAttemptId) {
+        activeDraft.examMode = 'independent_test';
+      }
+      showIntensiveMode = false;
+      showTranslations = false;
+      showStudyPack = false;
+      saveReadingDraft();
+      render();
+      if (requestedPostStage || requestedStudy) {
+        toast('🔒 该篇尚未提交独立首答，已按防泄底规则强制进入独立限时首答模式');
+      }
+      return true;
+    }
+
+    // Already submitted: preserve historical firstAttempt untouched!
+    startPassage(p.id);
+    if (stage === 'intensive' && intensiveFor(p.id)) {
+      showIntensiveMode = true;
+      render();
+    } else if (stage === 'first_attempt') {
+      toast('✓ 该篇已有独立首答记录（历史首答受保护）；如需重做请点「再做一次」');
+    }
+    return true;
+  }
+
+  function openExternalAppUri(uri, fallbackToast) {
+    if (typeof uri !== 'string' || !uri.trim() || uri.length > 512) return false;
+    const clean = uri.trim();
+    if (!/^(cet6cards|studynote):\/\//i.test(clean)) return false;
+    if (/(\.\.|\\|@|github_pat_|ghp_|token=|secret=|password=)/i.test(clean)) return false;
+    launchAppDeepLink(clean, fallbackToast || '如未自动打开 App，请确认平板已安装对应客户端或在「学情与同步」下载最新 APK');
+    return true;
+  }
+
+  function applyRouteFromUrl(rawOverride = null) {
+    const raw = typeof rawOverride === 'string'
+      ? rawOverride.trim()
+      : (window.location.hash || window.location.search || '').trim();
+    if (!raw) return false;
+    // Normalize shorthand query keys (?lab= / #today?lab= / #today?passage=) before SyncModel.parseDeepLinkParams
+    const normalizedRaw = raw.replace(/([?&])lab=/gi, '$1topic=');
+    const parsed = SyncModel.parseDeepLinkParams
+      ? SyncModel.parseDeepLinkParams(normalizedRaw)
+      : { valid: false };
+    if (!parsed || !parsed.valid) return false;
+
+    const explicitHash = normalizedRaw.startsWith('#') || normalizedRaw.includes('#');
+    const hasActionParam = Boolean(parsed.passage || parsed.topic || parsed.date);
+    if (!explicitHash && !hasActionParam) return false;
+
+    // Ensure main app shell is visible when routed via deep link
+    const lockEl = document.getElementById('phone-lock');
+    const appEl = document.getElementById('app');
+    if (lockEl) lockEl.hidden = true;
+    if (appEl) appEl.hidden = false;
+
+    if (parsed.passage || parsed.route === 'read') {
+      if (parsed.passage) {
+        return openReadingDeepLink({
+          passageId: parsed.passage,
+          stage: parsed.stage || 'first_attempt',
+          mode: parsed.mode || 'independent_test',
+          date: parsed.date || '',
+        });
+      }
+      setView('library');
+      return true;
+    }
+    if (parsed.topic || parsed.route === 'lab') {
+      openLab(parsed.topic || 'm08_integral_meaning', parsed.date || '');
+      return true;
+    }
+    if (parsed.route === 'today' || parsed.date) {
+      window.TodayCourseView?.setSelectedDate?.(parsed.date || null);
+      setView('today');
+      return true;
+    }
+    return false;
   }
 
   function startExamSet(setTitle, passageIds, difficulty) {
@@ -3600,6 +3784,7 @@
         </div>
         <div class="vocab-mid-col">
           <div class="v-gloss">${esc(item.gloss || '（未填释义）')}</div>
+          ${Array.isArray(item.collectedSenses) && item.collectedSenses.filter(s => s && !s.archived).length ? `<div class="v-senses">${item.collectedSenses.filter(s => s && !s.archived).slice(0, 4).map(s => `<span class="v-sense-chip" title="${esc(s.contextLocation || s.sourceWord || '')}">${s.pos ? `<em>${esc(s.pos)}</em> ` : ''}${esc(s.targetSense)}${s.contextLocation ? ` · ${esc(s.contextLocation)}` : ''}</span>`).join('')}</div>` : ''}
           ${item.sentence ? `<div class="v-sent">“${esc(item.sentence)}”</div>` : ''}
           <div class="v-meta">来源：${esc(srcName)} · ${item.collectedAt ? new Date(item.collectedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</div>
         </div>
@@ -3973,7 +4158,14 @@
 
   function render() {
     updateBadges();
-    if (view === 'library') mainEl.innerHTML = renderLibrary();
+    if (view === 'today') mainEl.innerHTML = window.TodayCourseView ? window.TodayCourseView.render() : '<div class="scroll-view"><p class="empty-box">今日课程模块未加载</p></div>';
+    else if (view === 'lab') {
+      mainEl.innerHTML = '<div class="scroll-view"><div id="lab-mount"></div></div>';
+      const mountEl = document.getElementById('lab-mount');
+      if (mountEl && window.CS408Lab) window.CS408Lab.mount(mountEl, { labId: currentLabId });
+      else if (mountEl) mountEl.innerHTML = '<p class="empty-box">机制实验模块未加载</p>';
+    }
+    else if (view === 'library') mainEl.innerHTML = renderLibrary();
     else if (view === 'studio') { mainEl.innerHTML = renderStudio(); startTimerTick(); }
     else if (view === 'listening') mainEl.innerHTML = window.ListeningStudio ? window.ListeningStudio.render() : '<div class="scroll-view"><p class="empty-box">听力模块未加载</p></div>';
     else if (view === 'mistakes') mainEl.innerHTML = renderMistakes();
@@ -5179,6 +5371,7 @@
   });
 
   mainEl.addEventListener('click', e => {
+    if (view === 'today' && window.TodayCourseView?.handleClick(e)) return;
     if (view === 'listening' && window.ListeningStudio?.handleClick(e)) return;
     const btn = e.target.closest('button');
     if (btn) {
@@ -5443,7 +5636,14 @@
         const sent = btn.dataset.intAddSent || '';
         const gloss = note ? `${meaning}｜${note}` : meaning;
         const already = collectedSet().has(SyncModel.normWord(word));
-        addWordRecord(word, gloss, sent, false);
+        const srcPassage = currentPassageId ? passageById(currentPassageId) : null;
+        addWordRecord(word, gloss, sent, false, {
+          targetSense: gloss,
+          phraseOrExample: sent,
+          sourceWord: currentPassageId || '',
+          contextLocation: srcPassage ? `${srcPassage.title} · 逐句精读` : '逐句精读',
+          relationType: 'reading_context',
+        });
         markSop('collected');
         toast(already
           ? `✓ 「${word}」已在词卡单词本中（已更新精读语境）`
@@ -5881,6 +6081,7 @@
   });
 
   mainEl.addEventListener('change', e => {
+    if (view === 'today' && window.TodayCourseView?.handleChange(e)) return;
     if (e.target.id === 'ana-track') {
       state.profile.examTrack = e.target.value;
       state.profile.examDate = SyncModel.EXAM_TRACKS[e.target.value]?.defaultDate || state.profile.examDate;
@@ -5952,7 +6153,7 @@
       const remote = JSON.parse(await file.text());
       const merged = SyncModel.mergeBundles({ profile: state.profile, vocab: state.vocab, reading: state.reading, listening: state.listening, suspectedDuplicates: state.suspectedDuplicates || [], ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}) }, remote);
       state.profile = merged.profile;
-      state.vocab = merged.vocab;
+      state.vocab = Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [], earlyReviewPrefs: {} }, merged.vocab || {});
       state.reading = Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, merged.reading);
       state.listening = Object.assign({ attempts: [] }, merged.listening);
       state.suspectedDuplicates = Array.isArray(merged.suspectedDuplicates) ? merged.suspectedDuplicates : [];
@@ -5977,17 +6178,24 @@
     }
   });
 
-  // Expose bridge for Listening Studio module
+  // Expose bridge for Listening Studio, Today Course & Interactive Lab modules
   window.ReadingBridge = {
     state, saveState, markDirty, toast, esc, openWordPop, openVocabModal, openEssayModal,
     addWordRecord, updateBadges, syncWithGitHub, collectedSet, buildDiagnosticPayload,
     speakWord, stopWordSpeech, buildSpeechUrls,
+    openReadingDeepLink, openLab, openExternalAppUri, applyRouteFromUrl, setView,
+    setClockNowForTest: val => window.TodayCourseView?.setClockNowForTest?.(val),
+    getNowMs: () => window.TodayCourseView?.getNowMs?.() ?? Date.now(),
+    resolveToday: ymd => window.TodayCourseView?.resolveDay?.(ymd),
     deviceId: currentDeviceId,
     copyText: copyTextReliable,
     rerender: () => render(),
     rerenderKeepScroll: () => renderKeepScroll(),
   };
   window.ListeningStudio?.bindLocalInput();
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash) applyRouteFromUrl(window.location.hash);
+  });
 
   window.addEventListener('online', () => {
     if (isSyncConfigured() && hasUnsyncedChanges() && !syncing) {
@@ -6030,6 +6238,14 @@
     setView(currentPassageId ? 'studio' : 'library');
   }
 
+  document.getElementById('btn-phone-today')?.addEventListener('click', () => {
+    document.body.classList.remove('phone-listen-mode');
+    document.getElementById('phone-lock').hidden = true;
+    document.getElementById('app').hidden = false;
+    const guideBtn = document.getElementById('btn-phone-guide');
+    if (guideBtn) guideBtn.hidden = false;
+    setView('today');
+  });
   document.getElementById('btn-phone-reading')?.addEventListener('click', enterPhoneReadingMode);
   document.getElementById('btn-phone-listen')?.addEventListener('click', () => enterPhoneListenMode(true));
 
@@ -6043,33 +6259,36 @@
   updateApkDownloadUI();
   fetchApkVersionMeta();
 
-  // All screen sizes (Tablet 1280x800 + Phone 390x844) now unlock full Reading + Intensive Reading + Listening directly
+  // All screen sizes (Tablet 1280x800 + Phone 390x844) now unlock full Reading + Intensive Reading + Listening + Today Course directly
   document.getElementById('phone-lock').hidden = true;
   document.getElementById('app').hidden = false;
   if (isPhone || window.innerWidth <= 720) {
     const guideBtn = document.getElementById('btn-phone-guide');
     if (guideBtn) guideBtn.hidden = false;
   }
-  const restoreStudio = restoreReadingDraft();
-  const restoreListening = !restoreStudio && Boolean(window.ListeningStudio?.restoreDraftIfAny?.());
-  if (restoreStudio) setView('studio');
-  else if (restoreListening) setView('listening');
-  else if (isPhone) {
-    let rememberedListen = false;
-    try { rememberedListen = localStorage.getItem(PHONE_MODE_KEY) === '1'; } catch {}
-    if (rememberedListen) enterPhoneListenMode(false);
-    else render();
-  } else {
-    render();
+  const routedByUrl = applyRouteFromUrl();
+  if (!routedByUrl) {
+    const restoreStudio = restoreReadingDraft();
+    const restoreListening = !restoreStudio && Boolean(window.ListeningStudio?.restoreDraftIfAny?.());
+    if (restoreStudio) setView('studio');
+    else if (restoreListening) setView('listening');
+    else if (isPhone) {
+      let rememberedListen = false;
+      try { rememberedListen = localStorage.getItem(PHONE_MODE_KEY) === '1'; } catch {}
+      if (rememberedListen) enterPhoneListenMode(false);
+      else render();
+    } else {
+      render();
+    }
   }
   runStartupSilentPull();
 
-  if (!isPhone) {
-    // Gentle first-visit onboarding invite (Cite-Checkup style)
+  if (!isPhone && !routedByUrl) {
+    // Gentle first-visit onboarding invite (Cite-Checkup style; never obstruct deep-linked studio/lab sessions)
     try {
       if (!localStorage.getItem(TOUR_FLAG)) {
         setTimeout(() => {
-          if (!tourActive && !localStorage.getItem(TOUR_FLAG)) tourInvite.hidden = false;
+          if (!tourActive && view !== 'studio' && !localStorage.getItem(TOUR_FLAG)) tourInvite.hidden = false;
         }, 600);
       }
     } catch {}

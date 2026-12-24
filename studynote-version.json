@@ -1,14 +1,14 @@
 {
-  "versionCode": 6,
-  "versionName": "2.1.0",
+  "versionCode": 7,
+  "versionName": "2.2.0",
   "packageName": "com.darks.study.studynote",
-  "sizeBytes": 168548,
-  "sha256": "0fa1fed2178177eb334547bb99a7a51a206d649d9a46a3222ab7a91bb78826cf",
+  "sizeBytes": 311986,
+  "sha256": "6359a4fca69ba40484bc374a530901d1dfc0dd587294dd471b44ca45b671e249",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseTag": "studynote-v2.1.0",
-  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/studynote-v2.1.0",
-  "releaseNotes": "v2.1.0 双向批改闭环升级：三轴状态模型（传输/批改/学习）+ 不可变队列快照与幂等续传 + 逐页/逐区增量 diff（支持订正与擦空回传）+ 原页面归一化红笔只读覆盖层（一键显隐不误擦）+ 交卷前后访问边界与活跃用时精准记录",
-  "notes": "v2.1.0 双向批改闭环升级：三轴状态模型（传输/批改/学习）+ 不可变队列快照与幂等续传 + 逐页/逐区增量 diff（支持订正与擦空回传）+ 原页面归一化红笔只读覆盖层（一键显隐不误擦）+ 交卷前后访问边界与活跃用时精准记录",
-  "publishedAt": "2026-12-23T14:15:00Z"
+  "releaseTag": "studynote-v2.2.0",
+  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/studynote-v2.2.0",
+  "releaseNotes": "v2.2.0 今日课程主入口、手写草稿增量备份与三档数学批改：82天今日课程（北京时间定位）+ 手写草稿自动增量备份（草稿区与正式交卷区严格隔离）+ 历史手写原稿坐标保护 + 三档数学红笔批改覆盖层（只看原稿/看第一处问题/展开完整讲评）+ 4级离线渐进提示（盲测日禁用）+ 疑问标记与 wantRevisit 回看标记",
+  "notes": "v2.2.0 今日课程主入口、手写草稿增量备份与三档数学批改：82天今日课程（北京时间定位）+ 手写草稿自动增量备份（草稿区与正式交卷区严格隔离）+ 历史手写原稿坐标保护 + 三档数学红笔批改覆盖层（只看原稿/看第一处问题/展开完整讲评）+ 4级离线渐进提示（盲测日禁用）+ 疑问标记与 wantRevisit 回看标记",
+  "publishedAt": "2026-12-24T13:02:34Z"
 }
