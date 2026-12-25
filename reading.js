@@ -6203,7 +6203,11 @@
     }
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushOnLeave();
+    if (document.visibilityState === 'hidden') {
+      flushOnLeave();
+    } else if (document.visibilityState === 'visible' && view === 'today') {
+      if (window.TodayCourseView?.checkMidnightRollover?.()) render();
+    }
   });
   window.addEventListener('pagehide', flushOnLeave);
   window.addEventListener('beforeunload', flushOnLeave);

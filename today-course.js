@@ -29,6 +29,7 @@
   let cachedValidated = null;
   let clockOverrideMs = null; // null => real Date.now()
   let selectedYmd = null;     // null => track real Beijing today live
+  let lastRenderedRealToday = '';
   let subjectFilter = 'ALL';
   const revealedHintLevel = {}; // lessonId -> max revealed level (0..4)
 
@@ -449,6 +450,7 @@
       return `<div class="scroll-view"><div class="ana-card">今日课程索引未加载（${esc(idx.error || 'unknown')}）。请刷新页面或重新打开离线单文件版。</div></div>`;
     }
     const resolved = resolveDay(selectedYmd);
+    lastRenderedRealToday = resolved.realTodayYmd;
     const day = resolved.day;
     const dayType = day?.dayType || resolved.status;
     const badge = DAY_TYPE_BADGE[dayType] || { label: resolved.status === 'post_plan' ? '一轮后衔接' : '课表预览', cls: 'dt-pre' };
@@ -532,10 +534,12 @@
             <div class="tc-meta-row">
               <span class="tc-day-pill">${esc(dayIndexLabel)}</span>
               <span class="tc-type-badge ${badge.cls}">${esc(badge.label)}</span>
+              ${day?.scheduleOverride?.active ? `<span class="tc-type-badge dt-finals">${esc(day.scheduleOverride.label || '临时时间调整')}</span>` : ''}
               ${day?.phaseLabel ? `<span class="tc-phase-text">${esc(day.phaseLabel)}</span>` : ''}
             </div>
             <h2 class="tc-date-heading">${esc(formatZhDate(resolved.requestedYmd))}</h2>
             ${day?.coreGoal ? `<p class="tc-core-goal">${esc(day.coreGoal)}</p>` : ''}
+            ${Array.isArray(day?.windows) && day.windows.length && !resolved.isRestDay ? `<p class="tc-special-inline">🕒 建议时段：${esc(day.windows.join(' / '))}</p>` : ''}
             ${day?.specialNote && !resolved.isRestDay ? `<p class="tc-special-inline">📌 ${esc(day.specialNote)}</p>` : ''}
           </div>
 
@@ -654,7 +658,18 @@
     return false;
   }
 
+  function checkMidnightRollover() {
+    const nowYmd = getShanghaiDate(getNowMs()).ymd;
+    if (lastRenderedRealToday && nowYmd !== lastRenderedRealToday) {
+      if (selectedYmd === lastRenderedRealToday) selectedYmd = null;
+      lastRenderedRealToday = nowYmd;
+      return true;
+    }
+    return false;
+  }
+
   root.TodayCourseView = {
+    checkMidnightRollover,
     render,
     handleClick,
     handleChange,
