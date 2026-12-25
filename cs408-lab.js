@@ -250,6 +250,55 @@
       return steps;
     }
 
+    if (preset === 'linked_queue_del') {
+      return [
+        {
+          title: '对比初始态：只剩 1 个有效结点 X 的链队列（带头结点 vs 不带头结点）',
+          action: '带头结点：front→Head→X←rear；不带头结点：front→X←rear（均即将执行 DeQueue）',
+          predictPrompt: '当链队列只剩最后一个数据结点 X 并执行出队时，除了修改队头指针，哪个指针最容易忘记同步更新？',
+          predictOptions: ['队尾指针 rear！若漏改 rear，释放 X 后 rear 成为悬空指针', '只需释放 X，rear 自动变空'],
+          predictAnswer: 0,
+          stateSummary: '带头：front=Head, rear=X | 无头：front=X, rear=X | 队内元素数 = 1',
+          detail: '408 数据结构高频失分点：出队平时只动 front，唯独在“删掉最后一个有效结点”时必须同时修正 rear！',
+          codeLine: '// 两种约定出队末结点都要判 if (rear == p) ...',
+          svg: renderLinkedQueueDelSvg('init'),
+        },
+        {
+          title: '错误示范（经典 Bug）：只改队头、漏改 rear',
+          action: '带头：Head->next=NULL 后 free(X)；无头：front=NULL 后 free(X) — 但 rear 仍指向已被 free 的 X！',
+          predictPrompt: '此时如果继续执行一次 EnQueue(Y)（访问 rear->next = Y），会发生什么？',
+          predictOptions: ['对已释放内存解引用（Use-After-Free 悬空指针崩溃），且新结点与 front 彻底断链！', '正常工作，自动连回队头'],
+          predictAnswer: 0,
+          stateSummary: '危险态：X 已 free，但 rear 仍悬空指向旧地址 X！',
+          detail: '不带头结点链队列还要注意：空表入队第 1 个结点时，必须同时令 front = rear = s（不能只改 rear->next）。',
+          codeLine: '// BUG: free(p); 未重置 rear -> rear 成悬空指针!',
+          svg: renderLinkedQueueDelSvg('bug'),
+        },
+        {
+          title: '正确分支 ①（带头结点）：rear 复位回指头结点 front',
+          action: 'p = Q.front->next; Q.front->next = p->next; if (Q.rear == p) Q.rear = Q.front; free(p);',
+          predictPrompt: '带头结点链队列删空后，队空判据与 front/rear 状态是什么？',
+          predictOptions: ['front == rear（均指向头结点 Head，且 Head->next == NULL）', 'front == NULL && rear == NULL'],
+          predictAnswer: 0,
+          stateSummary: '带头终态：front == rear == Head | Head->next == NULL | 再次 EnQueue 直接挂到 rear->next',
+          detail: '带头结点的核心优势：空表时 front 与 rear 仍指向有效头结点 Head，后续入队无需特判空表！',
+          codeLine: 'if (Q.rear == p) Q.rear = Q.front; free(p);',
+          svg: renderLinkedQueueDelSvg('headed_ok'),
+        },
+        {
+          title: '正确分支 ②（不带头结点）：front 与 rear 同时置 NULL',
+          action: 'p = Q.front; Q.front = p->next; if (Q.rear == p) Q.rear = NULL; free(p);',
+          predictPrompt: '不带头结点链队列删空后，下一次 EnQueue(Y) 必须怎么处理？',
+          predictOptions: ['先判 Q.front == NULL，若是空队则 Q.front = Q.rear = s', '直接执行 Q.rear->next = s'],
+          predictAnswer: 0,
+          stateSummary: '无头终态：front == NULL && rear == NULL | 空队入队须特判 front==NULL',
+          detail: '一句话对照记牢：带头结点删末结点令 rear = front（回头结点）；无头结点删末结点令 front = rear = NULL！',
+          codeLine: 'if (Q.rear == p) { Q.front = NULL; Q.rear = NULL; } free(p);',
+          svg: renderLinkedQueueDelSvg('headless_ok'),
+        },
+      ];
+    }
+
     // Circular Queue (MaxSize = 4, sacrifice 1 slot, max 3 items)
     const M = 4;
     const ops = [
@@ -374,6 +423,272 @@
     body += `<rect x="380" y="42" width="128" height="50" rx="8" fill="${isErr ? '#fdecec' : '#eef5f3'}" stroke="${isErr ? '#b8322a' : '#135D56'}" stroke-width="1.4"/>`;
     body += `<text x="444" y="71" text-anchor="middle" font-size="12" font-weight="700" fill="${isErr ? '#b8322a' : '#135D56'}">${esc(badge)}</text>`;
     return `<svg viewBox="0 0 ${W} ${H}" class="lab-svg" role="img" aria-label="循环队列状态图">${body}</svg>`;
+  }
+
+  function renderLinkedQueueDelSvg(stage) {
+    const W = 540, H = 196;
+    let body = `<defs><marker id="lqArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="#204E7A"/></marker>` +
+      `<marker id="lqErr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="#b8322a"/></marker></defs>`;
+    // Top box: Headed Linked Queue
+    body += `<rect x="6" y="6" width="528" height="86" rx="8" fill="#fbfcfd" stroke="#d9e4ec"/>`;
+    body += `<text x="16" y="23" font-size="11.5" font-weight="700" fill="#135D56">① 带头结点链队列（Headed：空表判据 front == rear == Head）</text>`;
+    // Head node
+    body += `<rect x="76" y="42" width="66" height="32" rx="6" fill="#eef5f3" stroke="#135D56" stroke-width="1.6"/>`;
+    body += `<text x="109" y="62" text-anchor="middle" font-size="12" font-weight="700" fill="#135D56">Head</text>`;
+    body += `<text x="36" y="62" text-anchor="middle" font-size="11" font-weight="700" fill="#135D56">front</text>`;
+    body += `<line x1="54" y1="58" x2="73" y2="58" stroke="#135D56" stroke-width="1.5" marker-end="url(#lqArr)"/>`;
+    if (stage === 'init') {
+      body += `<line x1="142" y1="58" x2="188" y2="58" stroke="#204E7A" stroke-width="1.6" marker-end="url(#lqArr)"/>`;
+      body += `<rect x="192" y="42" width="66" height="32" rx="6" fill="#e8f1fa" stroke="#204E7A" stroke-width="1.6"/>`;
+      body += `<text x="225" y="62" text-anchor="middle" font-size="13" font-weight="700" fill="#162838">X | ∧</text>`;
+      body += `<text x="310" y="62" font-size="11.5" font-weight="700" fill="#9B4A2A">← rear (= p)</text>`;
+      body += `<text x="415" y="62" font-size="11" fill="#64748b">待删除唯一结点 X</text>`;
+    } else if (stage === 'bug') {
+      body += `<text x="162" y="62" font-size="11.5" font-weight="700" fill="#135D56">→ NULL</text>`;
+      body += `<rect x="234" y="42" width="76" height="32" rx="6" fill="#fdecec" stroke="#b8322a" stroke-width="1.6" stroke-dasharray="4 3"/>`;
+      body += `<text x="272" y="62" text-anchor="middle" font-size="12" font-weight="700" fill="#b8322a">X (freed!)</text>`;
+      body += `<line x1="358" y1="58" x2="313" y2="58" stroke="#b8322a" stroke-width="1.8" marker-end="url(#lqErr)"/>`;
+      body += `<text x="364" y="62" font-size="11.5" font-weight="700" fill="#b8322a">rear 悬空危险!</text>`;
+    } else {
+      body += `<text x="164" y="62" font-size="12" font-weight="700" fill="#135D56">→ NULL</text>`;
+      body += `<path d="M 109 84 L 109 76" stroke="#9B4A2A" stroke-width="1.6" marker-end="url(#lqArr)"/>`;
+      body += `<text x="242" y="62" font-size="11.5" font-weight="700" fill="#135D56">✓ rear = front（安全复位回 Head）</text>`;
+      body += `<text x="109" y="88" text-anchor="middle" font-size="10" font-weight="700" fill="#9B4A2A">rear</text>`;
+    }
+
+    // Bottom box: Headless Linked Queue
+    body += `<rect x="6" y="102" width="528" height="88" rx="8" fill="#fbfcfd" stroke="#d9e4ec"/>`;
+    body += `<text x="16" y="119" font-size="11.5" font-weight="700" fill="#204E7A">② 不带头结点链队列（Headless：空表判据 front == NULL &amp;&amp; rear == NULL）</text>`;
+    if (stage === 'init') {
+      body += `<text x="48" y="156" text-anchor="middle" font-size="11" font-weight="700" fill="#135D56">front</text>`;
+      body += `<line x1="68" y1="152" x2="108" y2="152" stroke="#135D56" stroke-width="1.5" marker-end="url(#lqArr)"/>`;
+      body += `<rect x="112" y="136" width="68" height="32" rx="6" fill="#e8f1fa" stroke="#204E7A" stroke-width="1.6"/>`;
+      body += `<text x="146" y="156" text-anchor="middle" font-size="13" font-weight="700" fill="#162838">X | ∧</text>`;
+      body += `<text x="234" y="156" font-size="11.5" font-weight="700" fill="#9B4A2A">← rear (= front = p)</text>`;
+    } else if (stage === 'bug') {
+      body += `<rect x="26" y="136" width="118" height="32" rx="6" fill="#eef5f3" stroke="#135D56" stroke-width="1.4"/>`;
+      body += `<text x="85" y="156" text-anchor="middle" font-size="11.5" font-weight="700" fill="#135D56">front = NULL</text>`;
+      body += `<rect x="234" y="136" width="76" height="32" rx="6" fill="#fdecec" stroke="#b8322a" stroke-width="1.6" stroke-dasharray="4 3"/>`;
+      body += `<text x="272" y="156" text-anchor="middle" font-size="12" font-weight="700" fill="#b8322a">X (freed!)</text>`;
+      body += `<line x1="358" y1="152" x2="313" y2="152" stroke="#b8322a" stroke-width="1.8" marker-end="url(#lqErr)"/>`;
+      body += `<text x="364" y="156" font-size="11.5" font-weight="700" fill="#b8322a">rear 悬空危险!</text>`;
+    } else if (stage === 'headed_ok') {
+      body += `<rect x="26" y="136" width="128" height="32" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/>`;
+      body += `<text x="90" y="156" text-anchor="middle" font-size="11.5" fill="#475569">无头结点无 Head</text>`;
+      body += `<text x="174" y="156" font-size="11.5" fill="#475569">下一步：无头结点须将 front 与 rear 同时置 NULL</text>`;
+    } else {
+      body += `<rect x="26" y="136" width="128" height="32" rx="6" fill="#eef5f3" stroke="#135D56" stroke-width="1.5"/>`;
+      body += `<text x="90" y="156" text-anchor="middle" font-size="12" font-weight="700" fill="#135D56">front = NULL</text>`;
+      body += `<rect x="172" y="136" width="128" height="32" rx="6" fill="#eef5f3" stroke="#9B4A2A" stroke-width="1.5"/>`;
+      body += `<text x="236" y="156" text-anchor="middle" font-size="12" font-weight="700" fill="#9B4A2A">rear = NULL</text>`;
+      body += `<text x="316" y="156" font-size="11.5" font-weight="700" fill="#135D56">✓ 双双置空，零悬空！</text>`;
+    }
+    return `<svg viewBox="0 0 ${W} ${H}" class="lab-svg" role="img" aria-label="带头与无头链队列删最后结点指针对比">${body}</svg>`;
+  }
+
+  /* ============================================================================
+   * 1a-ext. Live 3-Convention Circular Queue Simulator (MaxSize = 6)
+   *         Conventions: sacrifice1 (cap 5) | size (cap 6) | tag (cap 6)
+   * ========================================================================== */
+  const CQ_ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+  function cqCreateState(mode) {
+    const m = (mode === 'size' || mode === 'tag') ? mode : 'sacrifice1';
+    return {
+      mode: m,
+      M: 6,
+      buf: [null, null, null, null, null, null],
+      front: 0,
+      rear: 0,
+      size: 0,
+      tag: 0,
+      nextCharIdx: 0,
+      lastOp: '初始空队：front = 0, rear = 0（点击上方入队/出队/环回演示实时观察）',
+      lastCode: 'front = rear = 0; size = 0; tag = 0;',
+      isErr: false,
+    };
+  }
+
+  function cqEval(st) {
+    const M = st.M || 6;
+    const { front, rear, size, tag, mode } = st;
+    if (mode === 'size') {
+      return {
+        modeLabel: '方案② 增设 size 计数器',
+        cap: M,
+        count: size,
+        isEmpty: size === 0,
+        isFull: size === M,
+        emptyFormula: `size == 0`,
+        fullFormula: `size == ${M}`,
+        lenFormula: `size = ${size}`,
+        keyPoint: '可用满全部 6 格；入队 size++，出队 size--，彻底消除 front==rear 二义性。',
+      };
+    }
+    if (mode === 'tag') {
+      const isEmpty = front === rear && tag === 0;
+      const isFull = front === rear && tag === 1;
+      const count = isFull ? M : (rear - front + M) % M;
+      return {
+        modeLabel: '方案③ 增设 tag 标记（0=出队, 1=入队）',
+        cap: M,
+        count,
+        isEmpty,
+        isFull,
+        emptyFormula: `front == rear && tag == 0`,
+        fullFormula: `front == rear && tag == 1`,
+        lenFormula: isFull ? `front==rear && tag==1 ⇒ ${M}` : `(${rear} − ${front} + ${M}) % ${M} = ${count}`,
+        keyPoint: '可用满全部 6 格；仅出队会致空（置 tag=0），仅入队会致满（置 tag=1）。',
+      };
+    }
+    const count = (rear - front + M) % M;
+    return {
+      modeLabel: '方案① 牺牲 1 个存储单元',
+      cap: M - 1,
+      count,
+      isEmpty: front === rear,
+      isFull: (rear + 1) % M === front,
+      emptyFormula: `front == rear`,
+      fullFormula: `(rear + 1) % ${M} == front`,
+      lenFormula: `(${rear} − ${front} + ${M}) % ${M} = ${count}`,
+      keyPoint: '最多存 MaxSize−1 = 5 个元素；空出的是动态的 rear 格（非固定 Q[5]）。',
+    };
+  }
+
+  function cqApplyOp(st, op, nextMode) {
+    const M = st.M || 6;
+    if (op === 'mode') {
+      const targetMode = (nextMode === 'size' || nextMode === 'tag') ? nextMode : 'sacrifice1';
+      const ev = cqEval(st);
+      if (targetMode === 'sacrifice1' && ev.count >= M) {
+        const fresh = cqCreateState('sacrifice1');
+        fresh.lastOp = '切换至「牺牲 1 格」（最大容量 5 < 原 6 项），已自动重置为空队';
+        return fresh;
+      }
+      const ns = Object.assign({}, st, { buf: st.buf.slice(), mode: targetMode, isErr: false });
+      ns.size = ev.count;
+      ns.tag = ev.count === 0 ? 0 : 1;
+      ns.lastOp = `已切换至 ${cqEval(ns).modeLabel}（当前元素数 ${ev.count}/${cqEval(ns).cap}）`;
+      ns.lastCode = `// mode = ${targetMode}, front=${ns.front}, rear=${ns.rear}, size=${ns.size}, tag=${ns.tag}`;
+      return ns;
+    }
+    if (op === 'reset') {
+      return cqCreateState(st.mode);
+    }
+    if (op === 'wrap') {
+      const ns = cqCreateState(st.mode);
+      ns.buf = ['C', null, null, null, 'A', 'B'];
+      ns.front = 4;
+      ns.rear = 1;
+      ns.size = 3;
+      ns.tag = 1;
+      ns.nextCharIdx = 3;
+      ns.lastOp = '环回态预设：Q[4]=A, Q[5]=B, Q[0]=C（rear=1 < front=4，验证取模回绕！）';
+      ns.lastCode = 'rear = (5 + 1) % 6 = 0 -> 1; len = (1 - 4 + 6) % 6 = 3;';
+      return ns;
+    }
+    const ev = cqEval(st);
+    const ns = Object.assign({}, st, { buf: st.buf.slice(), isErr: false });
+    if (op === 'enq') {
+      if (ev.isFull) {
+        ns.isErr = true;
+        ns.lastOp = `队满拦截（${ev.fullFormula} 为真）：拒绝入队，当前已达上限 ${ev.count}/${ev.cap}！`;
+        ns.lastCode = `if (${ev.fullFormula}) return FULL; // front=${ns.front}, rear=${ns.rear}`;
+        return ns;
+      }
+      const ch = CQ_ALPHA[ns.nextCharIdx % CQ_ALPHA.length];
+      const slot = ns.rear;
+      ns.buf[slot] = ch;
+      ns.rear = (ns.rear + 1) % M;
+      ns.size = ev.count + 1;
+      ns.tag = 1;
+      ns.nextCharIdx = (ns.nextCharIdx + 1) % CQ_ALPHA.length;
+      const wrapped = slot === M - 1 ? '（rear 模 6 环回至 0！）' : '';
+      ns.lastOp = `入队 ${ch} → 写入 Q[${slot}]，rear 推进至 ${ns.rear}${wrapped}`;
+      ns.lastCode = `Q[${slot}] = '${ch}'; rear = (${slot} + 1) % 6; // -> ${ns.rear}` +
+        (ns.mode === 'size' ? ` size = ${ns.size};` : ns.mode === 'tag' ? ` tag = 1;` : '');
+      return ns;
+    }
+    if (op === 'deq') {
+      if (ev.isEmpty) {
+        ns.isErr = true;
+        ns.lastOp = `队空拦截（${ev.emptyFormula} 为真）：无法继续出队（Underflow）！`;
+        ns.lastCode = `if (${ev.emptyFormula}) return EMPTY; // front=${ns.front}, rear=${ns.rear}`;
+        return ns;
+      }
+      const slot = ns.front;
+      const out = ns.buf[slot] || '?';
+      ns.buf[slot] = null;
+      ns.front = (ns.front + 1) % M;
+      ns.size = Math.max(0, ev.count - 1);
+      ns.tag = 0;
+      const wrapped = slot === M - 1 ? '（front 模 6 环回至 0！）' : '';
+      ns.lastOp = `出队 ${out}（释放 Q[${slot}]），front 推进至 ${ns.front}${wrapped}`;
+      ns.lastCode = `x = Q[${slot}]; front = (${slot} + 1) % 6; // -> ${ns.front}` +
+        (ns.mode === 'size' ? ` size = ${ns.size};` : ns.mode === 'tag' ? ` tag = 0;` : '');
+      return ns;
+    }
+    return ns;
+  }
+
+  function renderCircularRingSvg(st) {
+    const W = 540, H = 204;
+    const M = st.M || 6;
+    const ev = cqEval(st);
+    const cx = 132, cy = 104, R = 59;
+    let body = `<rect x="4" y="4" width="256" height="196" rx="10" fill="#fbfcfd" stroke="#d9e4ec"/>`;
+    body += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="5 4"/>`;
+    // Center status pill
+    const cFill = ev.isFull ? '#fdecec' : ev.isEmpty ? '#f1f5f9' : '#eef5f3';
+    const cStroke = ev.isFull ? '#b8322a' : ev.isEmpty ? '#64748b' : '#135D56';
+    const cTxt = ev.isFull ? '队满' : ev.isEmpty ? '队空' : '运行中';
+    body += `<circle cx="${cx}" cy="${cy}" r="30" fill="${cFill}" stroke="${cStroke}" stroke-width="1.6"/>`;
+    body += `<text x="${cx}" y="${cy - 3}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${cStroke}">${cTxt}</text>`;
+    body += `<text x="${cx}" y="${cy + 13}" text-anchor="middle" font-size="11" font-weight="700" fill="#162838">${ev.count} / ${ev.cap}</text>`;
+
+    for (let i = 0; i < M; i++) {
+      const ang = (-90 + i * (360 / M)) * Math.PI / 180;
+      const sx = cx + R * Math.cos(ang);
+      const sy = cy + R * Math.sin(ang);
+      const val = st.buf[i];
+      const isSac = st.mode === 'sacrifice1' && ev.isFull && i === st.rear;
+      const fill = isSac ? '#fff4dc' : val ? '#e8f1fa' : '#ffffff';
+      const stroke = isSac ? '#b45309' : val ? '#204E7A' : '#cbd5e1';
+      body += `<rect x="${(sx - 20).toFixed(1)}" y="${(sy - 16).toFixed(1)}" width="40" height="32" rx="7" fill="${fill}" stroke="${stroke}" stroke-width="${val || isSac ? 1.8 : 1.3}" ${isSac ? 'stroke-dasharray="3 2"' : ''}/>`;
+      body += `<text x="${sx.toFixed(1)}" y="${(sy + 3).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="700" fill="${val ? '#163554' : isSac ? '#b45309' : '#94a3b8'}">${val ? esc(val) : (isSac ? '留空' : '·')}</text>`;
+      body += `<text x="${sx.toFixed(1)}" y="${(sy + 13).toFixed(1)}" text-anchor="middle" font-size="8.5" fill="#64748b">[${i}]</text>`;
+
+      // Outer pointer labels (clean breathing room outside slot boxes)
+      const ox = cx + (R + 40) * Math.cos(ang);
+      const oy = cy + (R + 28) * Math.sin(ang);
+      if (i === st.front && i === st.rear) {
+        body += `<text x="${ox.toFixed(1)}" y="${(oy - 2).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#135D56">F=${i}</text>`;
+        body += `<text x="${ox.toFixed(1)}" y="${(oy + 10).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#9B4A2A">R=${i}</text>`;
+      } else if (i === st.front) {
+        body += `<text x="${ox.toFixed(1)}" y="${(oy + 4).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#135D56">front</text>`;
+      } else if (i === st.rear) {
+        body += `<text x="${ox.toFixed(1)}" y="${(oy + 4).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#9B4A2A">rear</text>`;
+      }
+    }
+
+    // Right panel: Linear array view + live pointer indices
+    body += `<rect x="268" y="4" width="268" height="196" rx="10" fill="#fbfcfd" stroke="#d9e4ec"/>`;
+    body += `<text x="280" y="24" font-size="11.5" font-weight="700" fill="#204E7A">底层顺序数组 Q[0..5] 展开视图</text>`;
+    for (let i = 0; i < M; i++) {
+      const ax = 280 + i * 41;
+      const val = st.buf[i];
+      const isSac = st.mode === 'sacrifice1' && ev.isFull && i === st.rear;
+      body += `<rect x="${ax}" y="52" width="37" height="36" rx="5" fill="${isSac ? '#fff4dc' : val ? '#e8f1fa' : '#fff'}" stroke="${isSac ? '#b45309' : val ? '#204E7A' : '#cbd5e1'}" stroke-width="1.4"/>`;
+      body += `<text x="${ax + 18.5}" y="75" text-anchor="middle" font-size="13.5" font-weight="700" fill="${val ? '#162838' : '#94a3b8'}">${val ? esc(val) : (isSac ? '空' : '·')}</text>`;
+      body += `<text x="${ax + 18.5}" y="102" text-anchor="middle" font-size="10" fill="#64748b">${i}</text>`;
+      if (i === st.front) body += `<text x="${ax + 18.5}" y="44" text-anchor="middle" font-size="10" font-weight="700" fill="#135D56">F</text>`;
+      if (i === st.rear) body += `<text x="${ax + 18.5}" y="${i === st.front ? 33 : 44}" text-anchor="middle" font-size="10" font-weight="700" fill="#9B4A2A">R</text>`;
+    }
+    body += `<text x="280" y="128" font-size="11.5" font-weight="700" fill="#162838">front = ${st.front}   rear = ${st.rear}${st.mode === 'size' ? `   size = ${st.size}` : ''}${st.mode === 'tag' ? `   tag = ${st.tag}` : ''}</text>`;
+    body += `<text x="280" y="148" font-size="11" fill="#135D56">判空：${esc(ev.emptyFormula)} → ${ev.isEmpty ? 'TRUE' : 'false'}</text>`;
+    body += `<text x="280" y="166" font-size="11" fill="${ev.isFull ? '#b8322a' : '#9B4A2A'}">判满：${esc(ev.fullFormula)} → ${ev.isFull ? 'TRUE' : 'false'}</text>`;
+    body += `<text x="280" y="185" font-size="11" font-weight="700" fill="#204E7A">长度：${esc(ev.lenFormula)}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="lab-svg" role="img" aria-label="循环队列三约定环形与数组实时模拟图">${body}</svg>`;
   }
 
   // (c) DS09: KMP next / nextval & Deterministic Matching Stepper (1-based standard 408 convention!)
@@ -1401,6 +1716,364 @@
   }
 
   /* ============================================================================
+   * 1c. Math Visual Lab: m06_mvt_secant
+   *     (1) MVT Secant vs Tangent & 4 Step-Size Regimes (1, sin x, sqrt(x), x)
+   *     (2) Horizontal-Line Root Slider for y = x*e^(-x) - a
+   * ========================================================================== */
+  function computeMvtState(stepType, fnType, xRaw) {
+    const sType = ['const1', 'sinx', 'sqrtx', 'linx'].includes(stepType) ? stepType : 'const1';
+    const fType = fnType === 'ln' ? 'ln' : 'sqrt';
+    const x = Math.max(1.5, Math.min(20, Math.round((Number(xRaw) || 4) * 2) / 2));
+    const deltaFn = t => (sType === 'const1' ? 1 : sType === 'sinx' ? Math.sin(t) : sType === 'sqrtx' ? Math.sqrt(t) : t);
+    const f = t => (fType === 'ln' ? Math.log(t) : Math.sqrt(t));
+    const df = t => (fType === 'ln' ? 1 / t : 0.5 / Math.sqrt(t));
+    const delta = deltaFn(x);
+    const x2 = x + delta;
+    const fx = f(x);
+    const fx2 = f(x2);
+    const diff = fx2 - fx;
+    const nearZero = Math.abs(delta) < 1e-5;
+    const secSlope = nearZero ? df(x) : diff / delta;
+    const leftSlope = df(x);
+    let xi = x;
+    if (!nearZero) {
+      if (fType === 'sqrt') {
+        const avg = (Math.sqrt(x) + Math.sqrt(x2)) / 2;
+        xi = avg * avg;
+      } else {
+        xi = delta / Math.log(x2 / x);
+      }
+    }
+    const stepLabels = {
+      const1: 'Δ(x) = 1（固定常数步长）',
+      sinx: 'Δ(x) = sin x（有界变号步长）',
+      sqrtx: 'Δ(x) = √x（无界慢增步长）',
+      linx: 'Δ(x) = x（线性无界步长）',
+    };
+    let limitText = '必趋于 0';
+    let limitOk = true;
+    if (sType === 'const1') {
+      limitText = '必趋于 0（|Δ|=1 有界，ξₓ > x → +∞）';
+    } else if (sType === 'sinx') {
+      limitText = '必趋于 0（|sin x| ≤ 1 有界，ξₓ ≥ x−1 → +∞）';
+    } else if (sType === 'sqrtx') {
+      if (fType === 'sqrt') {
+        limitText = '反例命中！极限 → 0.50 ≠ 0（∞·0 抵消）';
+        limitOk = false;
+      } else {
+        limitText = 'ln(x+√x)−ln x → 0（说明需按导数衰减阶匹配反例 f=√x！）';
+        limitOk = false;
+      }
+    } else {
+      if (fType === 'ln') {
+        limitText = '反例命中！恒等于 ln 2 ≈ 0.693 ≠ 0';
+        limitOk = false;
+      } else {
+        limitText = '反例命中！(√2−1)√x → +∞ ≠ 0';
+        limitOk = false;
+      }
+    }
+    return {
+      stepType: sType,
+      fnType: fType,
+      stepLabel: stepLabels[sType],
+      fnLabel: fType === 'ln' ? 'f(x) = ln x（f\'(x)=1/x→0）' : 'f(x) = √x（f\'(x)=1/(2√x)→0）',
+      x, delta, x2, fx, fx2, diff, xi, secSlope, leftSlope,
+      limitText, limitOk, f, df, deltaFn,
+    };
+  }
+
+  function renderMvtSecantSvg(st) {
+    const W = 540, H = 196;
+    // Left panel: local MVT view around [min(x,x2), max(x,x2)]
+    const lo = Math.min(st.x, st.x2);
+    const hi = Math.max(st.x, st.x2);
+    const span = Math.max(0.8, hi - lo);
+    const padX = span * 0.24;
+    const xMin = Math.max(0.2, lo - padX);
+    const xMax = hi + padX;
+    const yVals = [];
+    for (let k = 0; k <= 40; k++) {
+      const t = xMin + (xMax - xMin) * (k / 40);
+      yVals.push(st.f(t));
+    }
+    const yLo = Math.min(...yVals), yHi = Math.max(...yVals);
+    const yPad = Math.max(0.12, (yHi - yLo) * 0.25);
+    const yMin = yLo - yPad, yMax = yHi + yPad;
+    const lx0 = 34, ly0 = 32, lw = 222, lh = 128;
+    const px = t => lx0 + ((t - xMin) / (xMax - xMin)) * lw;
+    const py = y => ly0 + lh - ((y - yMin) / (yMax - yMin)) * lh;
+
+    let body = `<rect x="4" y="4" width="262" height="188" rx="8" fill="#fbfcfd" stroke="#d9e4ec"/>`;
+    body += `<text x="14" y="21" font-size="11" font-weight="700" fill="#135D56">① 局部割线 vs 切线（ξₓ ∈ (${lo.toFixed(1)}, ${hi.toFixed(1)})）</text>`;
+    body += `<line x1="${lx0}" y1="${ly0 + lh}" x2="${lx0 + lw + 4}" y2="${ly0 + lh}" stroke="#94a3b8" stroke-width="1"/>`;
+    body += `<line x1="${lx0}" y1="${ly0}" x2="${lx0}" y2="${ly0 + lh}" stroke="#94a3b8" stroke-width="1"/>`;
+
+    const cPts = [];
+    for (let k = 0; k <= 40; k++) {
+      const t = xMin + (xMax - xMin) * (k / 40);
+      cPts.push(`${k === 0 ? 'M' : 'L'} ${px(t).toFixed(1)} ${py(st.f(t)).toFixed(1)}`);
+    }
+    body += `<path d="${cPts.join(' ')}" fill="none" stroke="#135D56" stroke-width="2.2"/>`;
+    // Left-endpoint tangent at x (dashed grey — shows secant != f'(x)!)
+    const lt1 = Math.max(xMin, st.x - span * 0.35), lt2 = Math.min(xMax, st.x + span * 0.65);
+    const ly1 = st.fx + st.leftSlope * (lt1 - st.x), ly2 = st.fx + st.leftSlope * (lt2 - st.x);
+    body += `<line x1="${px(lt1).toFixed(1)}" y1="${py(ly1).toFixed(1)}" x2="${px(lt2).toFixed(1)}" y2="${py(ly2).toFixed(1)}" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="4 3"/>`;
+    // Secant chord (blue)
+    body += `<line x1="${px(st.x).toFixed(1)}" y1="${py(st.fx).toFixed(1)}" x2="${px(st.x2).toFixed(1)}" y2="${py(st.fx2).toFixed(1)}" stroke="#204E7A" stroke-width="2"/>`;
+    // Parallel MVT tangent at xi (terracotta)
+    const mt1 = Math.max(xMin, st.xi - span * 0.42), mt2 = Math.min(xMax, st.xi + span * 0.42);
+    const fxi = st.f(st.xi);
+    const my1 = fxi + st.secSlope * (mt1 - st.xi), my2 = fxi + st.secSlope * (mt2 - st.xi);
+    body += `<line x1="${px(mt1).toFixed(1)}" y1="${py(my1).toFixed(1)}" x2="${px(mt2).toFixed(1)}" y2="${py(my2).toFixed(1)}" stroke="#9B4A2A" stroke-width="2"/>`;
+    body += `<circle cx="${px(st.x).toFixed(1)}" cy="${py(st.fx).toFixed(1)}" r="3.6" fill="#204E7A"/>`;
+    body += `<circle cx="${px(st.x2).toFixed(1)}" cy="${py(st.fx2).toFixed(1)}" r="3.6" fill="#204E7A"/>`;
+    body += `<circle cx="${px(st.xi).toFixed(1)}" cy="${py(fxi).toFixed(1)}" r="4.3" fill="#b8322a"/>`;
+    body += `<text x="${px(st.xi).toFixed(1)}" y="${Math.max(ly0 + 12, py(fxi) - 8).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#b8322a">ξₓ=${st.xi.toFixed(2)}</text>`;
+    body += `<text x="14" y="182" font-size="9.8" font-weight="700" fill="#204E7A">蓝=割线  红=f'(ξₓ)平行切线  灰虚=左端f'(x)</text>`;
+
+    // Right panel: global D(t) = f(t+Δ(t)) - f(t) over t in [1.5, 20]
+    const rx0 = 304, ry0 = 32, rw = 218, rh = 128;
+    const dPtsData = [];
+    for (let k = 0; k <= 74; k++) {
+      const t = 1.5 + (18.5 * k) / 74;
+      const dVal = st.f(t + st.deltaFn(t)) - st.f(t);
+      dPtsData.push([t, dVal]);
+    }
+    const dMinRaw = Math.min(0, ...dPtsData.map(p => p[1]));
+    const dMaxRaw = Math.max(0.8, ...dPtsData.map(p => p[1]));
+    const dSpan = Math.max(0.6, dMaxRaw - dMinRaw);
+    const dLo = dMinRaw - dSpan * 0.12, dHi = dMaxRaw + dSpan * 0.12;
+    const rpx = t => rx0 + ((t - 1.5) / 18.5) * rw;
+    const rpy = v => ry0 + rh - ((v - dLo) / (dHi - dLo)) * rh;
+
+    body += `<rect x="274" y="4" width="262" height="188" rx="8" fill="#fbfcfd" stroke="#d9e4ec"/>`;
+    body += `<text x="284" y="21" font-size="11" font-weight="700" fill="#204E7A">② 差值轨迹 D(t) = f(t+Δ) − f(t)（t∈[1.5,20]）</text>`;
+    // Zero axis
+    const zY = rpy(0);
+    body += `<line x1="${rx0}" y1="${zY.toFixed(1)}" x2="${rx0 + rw + 4}" y2="${zY.toFixed(1)}" stroke="#64748b" stroke-width="1.2"/>`;
+    body += `<line x1="${rx0}" y1="${ry0}" x2="${rx0}" y2="${ry0 + rh}" stroke="#94a3b8" stroke-width="1"/>`;
+    // Non-zero asymptote dashed line if applicable
+    if (st.stepType === 'sqrtx' && st.fnType === 'sqrt') {
+      const ay = rpy(0.5);
+      body += `<line x1="${rx0}" y1="${ay.toFixed(1)}" x2="${rx0 + rw}" y2="${ay.toFixed(1)}" stroke="#b8322a" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+      body += `<text x="${rx0 + rw - 2}" y="${(ay - 4).toFixed(1)}" text-anchor="end" font-size="9.5" font-weight="700" fill="#b8322a">极限 0.5 ≠ 0</text>`;
+    } else if (st.stepType === 'linx' && st.fnType === 'ln') {
+      const ay = rpy(Math.LN2);
+      body += `<line x1="${rx0}" y1="${ay.toFixed(1)}" x2="${rx0 + rw}" y2="${ay.toFixed(1)}" stroke="#b8322a" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+      body += `<text x="${rx0 + rw - 2}" y="${(ay - 4).toFixed(1)}" text-anchor="end" font-size="9.5" font-weight="700" fill="#b8322a">恒为 ln2≈0.693</text>`;
+    }
+    const gPath = dPtsData.map((p, i) => `${i === 0 ? 'M' : 'L'} ${rpx(p[0]).toFixed(1)} ${rpy(p[1]).toFixed(1)}`).join(' ');
+    body += `<path d="${gPath}" fill="none" stroke="${st.limitOk ? '#135D56' : '#9B4A2A'}" stroke-width="2.1"/>`;
+    body += `<circle cx="${rpx(st.x).toFixed(1)}" cy="${rpy(st.diff).toFixed(1)}" r="4.5" fill="#b8322a"/>`;
+    body += `<text x="284" y="182" font-size="10" font-weight="700" fill="${st.limitOk ? '#135D56' : '#b8322a'}">当前 D(${st.x.toFixed(1)}) = ${st.diff.toFixed(4)} | ${st.limitOk ? '→ 0' : '不保证趋 0'}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="lab-svg" role="img" aria-label="拉格朗日中值定理割线切线与步长判别图">${body}</svg>`;
+  }
+
+  function computeRootSliderState(aRaw) {
+    const E_INV = Math.exp(-1);
+    const aNum = Number(aRaw);
+    const a = Number.isFinite(aNum) ? Math.max(-0.25, Math.min(0.55, Math.round(aNum * 10000) / 10000)) : 0.2;
+    const h = x => x * Math.exp(-x);
+    const bisect = (lo, hi) => {
+      let l = lo, r = hi;
+      const fl = h(l) - a;
+      for (let k = 0; k < 48; k++) {
+        const m = 0.5 * (l + r);
+        const fm = h(m) - a;
+        if ((fl <= 0 && fm <= 0) || (fl >= 0 && fm >= 0)) l = m;
+        else r = m;
+      }
+      return 0.5 * (l + r);
+    };
+    let roots = [];
+    let regime = '';
+    let contNote = '';
+    let isTangent = false;
+    if (Math.abs(a - E_INV) < 0.0005) {
+      roots = [1.0];
+      isTangent = true;
+      regime = 'a = e⁻¹（临界相切：1 个重根 x = 1）';
+      contNote = '注意！相切时 h(1)−a = 0 仍有 1 个零点，1/(xe⁻ˣ−a) 在 x=1 处不连续！';
+    } else if (a > E_INV) {
+      roots = [];
+      regime = 'a > e⁻¹（水平线高于峰值：0 个实根）';
+      contNote = '分母 xe⁻ˣ − a < 0 恒不为 0 ⇒ 1/(xe⁻ˣ − a) 在 (−∞, +∞) 处处连续！';
+    } else if (a <= 0) {
+      const r0 = a === 0 ? 0.0 : bisect(-1.2, 0.0);
+      roots = [r0];
+      regime = a === 0 ? 'a = 0（穿过原点：仅 1 个实根 x = 0）' : 'a < 0（右端渐近 0 > a：仅 1 个负实根）';
+      contNote = `注意右端 lim(xe⁻ˣ − a) = −a = ${(-a).toFixed(2)} ≥ 0（绝非 1−a），(0,+∞) 上无零点`;
+    } else {
+      const r1 = bisect(0.0, 1.0);
+      const r2 = bisect(1.0, 18.0);
+      roots = [r1, r2];
+      regime = '0 < a < e⁻¹（水平线两截曲线：2 个实根）';
+      contNote = `在 (0,1) 与 (1,+∞) 各有 1 个实根；右端极限为 −a = ${(-a).toFixed(2)} < 0`;
+    }
+    return {
+      a,
+      eInv: E_INV,
+      roots,
+      rootCount: roots.length,
+      isTangent,
+      regime,
+      contNote,
+      rightLimit: -a,
+    };
+  }
+
+  function renderXeMinusXSvg(rst) {
+    const W = 540, H = 196;
+    const ox = 42, oy = 24, gw = 472, gh = 142;
+    const xMin = -0.7, xMax = 6.2, yMin = -0.35, yMax = 0.56;
+    const px = x => ox + ((x - xMin) / (xMax - xMin)) * gw;
+    const py = y => oy + gh - ((y - yMin) / (yMax - yMin)) * gh;
+
+    let body = `<rect x="4" y="4" width="532" height="188" rx="8" fill="#fbfcfd" stroke="#d9e4ec"/>`;
+    // Axes
+    body += `<line x1="${ox}" y1="${py(0).toFixed(1)}" x2="${ox + gw}" y2="${py(0).toFixed(1)}" stroke="#64748b" stroke-width="1.2"/>`;
+    body += `<line x1="${px(0).toFixed(1)}" y1="${oy}" x2="${px(0).toFixed(1)}" y2="${oy + gh}" stroke="#64748b" stroke-width="1.2"/>`;
+    // e^-1 peak horizontal guide
+    const peakY = py(rst.eInv);
+    body += `<line x1="${ox}" y1="${peakY.toFixed(1)}" x2="${ox + gw}" y2="${peakY.toFixed(1)}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3 3"/>`;
+    body += `<text x="${px(1).toFixed(1)}" y="${(peakY - 6).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#135D56">极大值点 (1, e⁻¹ ≈ 0.368)</text>`;
+    // Curve h(x) = x e^-x
+    const pts = [];
+    for (let k = 0; k <= 120; k++) {
+      const x = xMin + (xMax - xMin) * (k / 120);
+      const y = x * Math.exp(-x);
+      if (y >= yMin - 0.1) pts.push(`${pts.length === 0 ? 'M' : 'L'} ${px(x).toFixed(1)} ${py(Math.max(yMin, y)).toFixed(1)}`);
+    }
+    body += `<path d="${pts.join(' ')}" fill="none" stroke="#135D56" stroke-width="2.5"/>`;
+    body += `<circle cx="${px(1).toFixed(1)}" cy="${peakY.toFixed(1)}" r="3.6" fill="#135D56"/>`;
+    // Movable horizontal line y = a
+    const ay = py(rst.a);
+    const lineCol = rst.rootCount === 0 ? '#204E7A' : (rst.isTangent ? '#b45309' : '#b8322a');
+    body += `<line x1="${ox}" y1="${ay.toFixed(1)}" x2="${ox + gw}" y2="${ay.toFixed(1)}" stroke="${lineCol}" stroke-width="2" stroke-dasharray="6 3"/>`;
+    body += `<text x="${ox + gw - 4}" y="${Math.max(oy + 12, ay - 5).toFixed(1)}" text-anchor="end" font-size="11" font-weight="700" fill="${lineCol}">水平线 y = a = ${rst.a.toFixed(rst.isTangent ? 4 : 2)}</text>`;
+    // Intersections
+    rst.roots.forEach((rx, idx) => {
+      if (rx >= xMin && rx <= xMax) {
+        body += `<line x1="${px(rx).toFixed(1)}" y1="${ay.toFixed(1)}" x2="${px(rx).toFixed(1)}" y2="${py(0).toFixed(1)}" stroke="#b8322a" stroke-width="1.2" stroke-dasharray="2 2"/>`;
+        body += `<circle cx="${px(rx).toFixed(1)}" cy="${ay.toFixed(1)}" r="4.8" fill="#b8322a" stroke="#fff" stroke-width="1.2"/>`;
+        body += `<text x="${px(rx).toFixed(1)}" y="${(py(0) + 14).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#b8322a">x${idx + 1}≈${rx.toFixed(2)}</text>`;
+      }
+    });
+    // Asymptote note
+    body += `<text x="${ox + gw - 4}" y="${(py(0) + 14).toFixed(1)}" text-anchor="end" font-size="9.8" fill="#475569">x→+∞: xe⁻ˣ → 0⁺（y=xe⁻ˣ−a → −a）</text>`;
+    body += `<text x="16" y="184" font-size="10.8" font-weight="700" fill="${lineCol}">${esc(rst.regime)}  |  实根数 = ${rst.rootCount}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="lab-svg" role="img" aria-label="y=xe^-x-a水平线截根图">${body}</svg>`;
+  }
+
+  function simMvtSecant(preset) {
+    if (preset === 'root_slider') {
+      const r0 = computeRootSliderState(-0.10);
+      const r1 = computeRootSliderState(0.20);
+      const r2 = computeRootSliderState(Math.exp(-1));
+      const r3 = computeRootSliderState(0.45);
+      return [
+        {
+          title: '第 1 步：画准核心曲线 h(x) = x e⁻ˣ 的单调性与两端极限',
+          action: '求导 h\'(x) = (1 − x)e⁻ˣ：在 (−∞,1) 严增、在 (1,+∞) 严减，唯一极大值 h(1) = e⁻¹',
+          predictPrompt: '当 x → +∞ 时，h(x) − a = x e⁻ˣ − a 的极限是多少？（高频易错！）',
+          predictOptions: ['−a（因为 x e⁻ˣ → 0⁺）', '1 − a'],
+          predictAnswer: 0,
+          stateSummary: 'h(−∞)=−∞ ↑ h(1)=e⁻¹ ↓ h(+∞)=0⁺ | 方程 xe⁻ˣ−a=0 等价于水平线 y=a 截曲线 y=xe⁻ˣ',
+          detail: '牢记指数碾压多项式：lim_{x→+∞} x/eˣ = 0，因此 h(x)−a 右端极限必为 0 − a = −a！',
+          codeLine: 'h\'(x) = (1-x)e^{-x}; lim_{x->+inf} (x e^{-x} - a) = -a',
+          svg: renderXeMinusXSvg(r0),
+        },
+        {
+          title: '第 2 步：0 < a < e⁻¹ 时，水平线 y = a 与曲线有 2 个交点',
+          action: '左右两支单调区间各跨过 y = a 一次：在 (0,1) 与 (1,+∞) 各恰有 1 根',
+          predictPrompt: '若 a ≤ 0，方程 x e⁻ˣ = a 在 (−∞,+∞) 内有几个实根？',
+          predictOptions: ['恰有 1 个实根（位于 (−∞, 0] 内；(0,+∞) 上 xe⁻ˣ > 0 ≥ a 无根）', '有 2 个实根'],
+          predictAnswer: 0,
+          stateSummary: 'a ≤ 0 ⇒ 1 根 | 0 < a < e⁻¹ ⇒ 2 根（用上方滑块亲自拖过 0 验证！）',
+          detail: '参数分离的核心威力：把“求含参方程零点”转化为“固定函数图像 + 水平线 y=a 上下扫描”。',
+          codeLine: '0 < a < 1/e => roots in (0,1) and (1,+inf)',
+          svg: renderXeMinusXSvg(r1),
+        },
+        {
+          title: '第 3 步：相切临界点 a = e⁻¹ 必须单独核验！',
+          action: '当 a = e⁻¹ 时，水平线恰好与曲线在顶点 (1, e⁻¹) 相切，此时 h(1) − a = 0',
+          predictPrompt: '若题目要求函数 1/(x e⁻ˣ − a) 在 (−∞,+∞) 上处处连续，临界值 a = e⁻¹ 能否取等号？',
+          predictOptions: ['绝对不能！a = e⁻¹ 时分母在 x=1 处等于 0，存在间断点', '可以取等号'],
+          predictAnswer: 0,
+          stateSummary: 'a = e⁻¹ ⇒ 1 个相切重根 x = 1 ⇒ 分母有零点（不满足处处连续）',
+          detail: '闭区间/临界取等是考研最爱埋的细节：相切 ≠ 无根！必须严格大于极大值 e⁻¹ 才能彻底脱开曲线。',
+          codeLine: 'a == e^{-1} => h(1) - a = 0 (tangent double root, NOT continuous!)',
+          svg: renderXeMinusXSvg(r2),
+        },
+        {
+          title: '第 4 步：a > e⁻¹ 时，水平线完全悬空 → 0 个实根',
+          action: '对一切 x ∈ ℝ 均有 x e⁻ˣ ≤ e⁻¹ < a，故分母 x e⁻ˣ − a < 0 恒不为 0',
+          predictPrompt: '综上，使 1/(x e⁻ˣ − a) 在 ℝ 上处处连续的充要条件是？',
+          predictOptions: ['a > e⁻¹（严格大于极大值）', 'a ≥ e⁻¹ 或 a < 0'],
+          predictAnswer: 0,
+          stateSummary: '终态汇总：a≤0 (1根) | 0<a<e⁻¹ (2根) | a=e⁻¹ (1重根) | a>e⁻¹ (0根 · 处处连续)',
+          detail: '同理可迁移到 1/(ln x / x − a) 在 (0,+∞) 处处连续：极大值在 x=e 处取 e⁻¹，同样要求 a > e⁻¹！',
+          codeLine: 'continuous on R <=> a > e^{-1}',
+          svg: renderXeMinusXSvg(r3),
+        },
+      ];
+    }
+
+    // Default preset: mvt_steps
+    const s1 = computeMvtState('const1', 'sqrt', 4.0);
+    const s2 = computeMvtState('sinx', 'sqrt', 4.0);
+    const s3 = computeMvtState('sqrtx', 'sqrt', 9.0);
+    const s4 = computeMvtState('linx', 'ln', 4.0);
+    return [
+      {
+        title: '核心破冰：有限步长差商 [f(x+1)−f(x)]/1 是割线斜率，不是 f\'(x)！',
+        action: '导数定义要求步长 Δx → 0；当步长恒为 1 时，需用拉格朗日中值定理化为 f\'(ξₓ)，其中 ξₓ ∈ (x, x+1)',
+        predictPrompt: '已知 lim_{x→+∞} f\'(x) = 0，为什么 lim_{x→+∞} [f(x+1) − f(x)] = 0？',
+        predictOptions: ['由拉格朗日得 f(x+1)−f(x) = f\'(ξₓ)·1，且 ξₓ > x → +∞，故趋于 0', '因为直接把 [f(x+1)−f(x)]/1 当作导数定义 f\'(x)'],
+        predictAnswer: 0,
+        stateSummary: 'Δ = 1 固定有界 ⇒ f(x+1)−f(x) = f\'(ξₓ) → 0（切记：等于中间点 ξₓ 切线，而非左端 f\'(x)）',
+        detail: '观察上方左图：蓝线（割线）与灰虚线（左端切线 f\'(x)）明显不平行，真正与割线平行的是红点 ξₓ 处的切线 f\'(ξₓ)！',
+        codeLine: 'f(x+1) - f(x) = f\'(xi_x) * 1,  xi_x in (x, x+1) -> +inf',
+        svg: renderMvtSecantSvg(s1),
+      },
+      {
+        title: '进阶步长 Δ = sin x：有界但会变号甚至等于 0',
+        action: '分三类：sin x = 0 时差直接为 0；sin x ≠ 0 时统一估计 |f(x+sin x)−f(x)| = |f\'(ξₓ)|·|sin x| ≤ |f\'(ξₓ)|',
+        predictPrompt: '当 sin x < 0 时，中值点 ξₓ 落在哪个区间？ξₓ 还会趋向 +∞ 吗？',
+        predictOptions: ['ξₓ ∈ (x+sin x, x)，满足 ξₓ ≥ x − 1 → +∞，故极限仍必为 0', '因为 sin x 变号，无法应用拉格朗日中值定理'],
+        predictAnswer: 0,
+        stateSummary: '|Δ(x)| = |sin x| ≤ 1 有界 ⇒ |差值| ≤ |f\'(ξₓ)| → 0（务必分 sin x = 0 / > 0 / < 0！）',
+        detail: '有界步长的本质：只要 |Δ(x)| ≤ M（常数），就满足 ξₓ ≥ x − M → +∞ 且 |Δ|·|f\'(ξₓ)| ≤ M|f\'(ξₓ)| → 0。',
+        codeLine: '|f(x+sin x) - f(x)| <= |f\'(xi_x)| -> 0  (xi_x >= x - 1)',
+        svg: renderMvtSecantSvg(s2),
+      },
+      {
+        title: '无界步长 Δ = √x：出现 ∞ · 0 拔河，极限不再保证为 0！',
+        action: '构造反例思路：要让 √x · f\'(ξₓ) 不趋于 0，令 f\'(t) ~ t^(−1/2) 积分即得 f(x) = √x！',
+        predictPrompt: '取 f(x) = √x（满足 f\'(x) = 1/(2√x) → 0），lim_{x→+∞} [√(x+√x) − √x] 等于多少？',
+        predictOptions: ['1/2（≠ 0，分子有理化 √x / (√(x+√x) + √x) → 1/2）', '0'],
+        predictAnswer: 0,
+        stateSummary: '反例 f(x)=√x：步长 Δ=√x 与 f\'(ξₓ)~1/(2√x) 恰好抵消，差值稳定趋近 0.5！',
+        detail: '反例绝非死背：步长是 Δ(x)，就把 f\'(t) 设计成 1/Δ(t) 同阶再积分，立刻自动长出反例！',
+        codeLine: 'sqrt(x + sqrt(x)) - sqrt(x) = sqrt(x) / (sqrt(x+sqrt(x)) + sqrt(x)) -> 1/2',
+        svg: renderMvtSecantSvg(s3),
+      },
+      {
+        title: '线性无界步长 Δ = x：f(2x) − f(x) 的两个经典反例',
+        action: '按同阶匹配：Δ(x)=x ⇒ 取 f\'(t)=1/t 得 f(x)=ln x（差恒为 ln 2）；取更慢 f(x)=√x（差趋 +∞）',
+        predictPrompt: '对于 f(x) = ln x（x ≥ 1），f\'(x) = 1/x → 0，而 f(2x) − f(x) 等于多少？',
+        predictOptions: ['恒等于常数 ln 2 ≈ 0.6931 ≠ 0', '趋于 0'],
+        predictAnswer: 0,
+        stateSummary: '总判断律：|Δ(x)| 有界 ⇒ 必趋 0；Δ(x) 无界 ⇒ 形成 ∞·0 型，按 f\'~1/Δ 即可构造反例！',
+        detail: '在上方交互台亲自切换 Δ=1 / sin x / √x / x 与 f=√x / ln x，右图轨迹 D(t) 一目了然！',
+        codeLine: 'ln(2x) - ln(x) = ln 2 != 0  |  sqrt(2x) - sqrt(x) = (sqrt(2)-1)sqrt(x) -> +inf',
+        svg: renderMvtSecantSvg(s4),
+      },
+    ];
+  }
+
+  /* ============================================================================
    * 2. Catalog Registry (1 Math Visual Lab + 8 Stable 408 Mechanism labIds)
    * ========================================================================== */
   const LABS = [
@@ -1417,6 +2090,18 @@
       build: simIntegralMeaning,
     },
     {
+      id: 'm06_mvt_secant',
+      tag: '数学一 · 直观',
+      title: '中值定理割线切线、步长判别与 xe⁻ˣ−a 截根',
+      subtitle: '实时对比割线与切线、Δ=1/sin x/√x/x 轨迹与水平线 y=a 截根滑块',
+      interactiveMvt: true,
+      presets: [
+        { key: 'mvt_steps', label: '割线 vs 切线 + 四类步长实时模拟' },
+        { key: 'root_slider', label: 'y = xe⁻ˣ − a 水平线截根滑块' },
+      ],
+      build: simMvtSecant,
+    },
+    {
       id: 'ds05_cll',
       tag: '数据结构',
       title: '无头结点循环链表删首结点',
@@ -1429,13 +2114,16 @@
     },
     {
       id: 'ds05_stack_queue',
+      aliases: ['ds06_circular_queue'],
       tag: '数据结构',
-      title: '栈序列合法性与循环队列空/满',
-      subtitle: 'OI 立即下溢、IIOIOO 追踪、循环队列环回',
+      title: '循环队列 3 约定、链队列删尾与栈序列',
+      subtitle: '牺牲1格 / size / tag 环形实时模拟 + 带头/无头链队列删末结点 + 栈序列',
+      interactiveQueue: true,
       presets: [
+        { key: 'queue_circ', label: '循环队列 3 约定（实时模拟）' },
+        { key: 'linked_queue_del', label: '链队列删最后结点（带头 vs 无头）' },
         { key: 'stack_iioioo', label: '栈序列 IIOIOO' },
         { key: 'stack_oi', label: '下溢边界 OI' },
-        { key: 'queue_circ', label: '循环队列空/满环回' },
       ],
       build: simStackQueue,
     },
@@ -1508,11 +2196,27 @@
   ];
 
   const LAB_BY_ID = Object.fromEntries(LABS.map(l => [l.id, l]));
+  const LAB_ALIASES = {
+    ds06_circular_queue: { labId: 'ds05_stack_queue', presetKey: 'queue_circ' },
+  };
+  Object.keys(LAB_ALIASES).forEach(alias => {
+    const target = LAB_BY_ID[LAB_ALIASES[alias].labId];
+    if (target) LAB_BY_ID[alias] = target;
+  });
+
+  function resolveLab(labId, presetKey) {
+    const ali = LAB_ALIASES[labId];
+    const resolvedId = ali ? ali.labId : labId;
+    const lab = LAB_BY_ID[resolvedId] || null;
+    if (!lab) return null;
+    const p = presetKey || (ali ? ali.presetKey : undefined);
+    const validPreset = p && lab.presets.some(pr => pr.key === p) ? p : lab.presets[0].key;
+    return { lab, presetKey: validPreset };
+  }
 
   function buildSteps(labId, presetKey) {
-    const lab = LAB_BY_ID[labId] || LABS[0];
-    const pKey = presetKey && lab.presets.some(p => p.key === presetKey) ? presetKey : lab.presets[0].key;
-    return { lab, presetKey: pKey, steps: lab.build(pKey) };
+    const res = resolveLab(labId, presetKey) || { lab: LABS[0], presetKey: LABS[0].presets[0].key };
+    return { lab: res.lab, presetKey: res.presetKey, steps: res.lab.build(res.presetKey) };
   }
 
   function verifyAll() {
@@ -1524,6 +2228,28 @@
     const i3 = computeIntegralState(3, 0.2);
     if (i0.Fx !== 0 || i1.Fx !== -0.5 || i2.Fx !== 0 || i3.Fx !== 1.5 || i1.fx !== 0 || i3.fx !== 2) {
       throw new Error('Integral math invariants failed');
+    }
+    // Verify 3-Convention Circular Queue invariants
+    let q1 = cqCreateState('sacrifice1');
+    for (let k = 0; k < 5; k++) q1 = cqApplyOp(q1, 'enq');
+    if (!cqEval(q1).isFull || cqEval(q1).count !== 5) throw new Error('CQ sacrifice1 full invariant failed');
+    let q2 = cqCreateState('size');
+    for (let k = 0; k < 6; k++) q2 = cqApplyOp(q2, 'enq');
+    if (!cqEval(q2).isFull || cqEval(q2).count !== 6) throw new Error('CQ size full invariant failed');
+    let q3 = cqCreateState('tag');
+    for (let k = 0; k < 6; k++) q3 = cqApplyOp(q3, 'enq');
+    if (!cqEval(q3).isFull || cqEval(q3).count !== 6) throw new Error('CQ tag full invariant failed');
+    const qw = cqApplyOp(cqCreateState('sacrifice1'), 'wrap');
+    if (qw.front !== 4 || qw.rear !== 1 || cqEval(qw).count !== 3) throw new Error('CQ wrap invariant failed');
+    // Verify MVT & xe^-x - a root invariants
+    const m1 = computeMvtState('linx', 'ln', 5.0);
+    if (Math.abs(m1.diff - Math.LN2) > 1e-6 || m1.xi <= 5.0 || m1.xi >= 10.0) throw new Error('MVT ln(2x)-ln(x) invariant failed');
+    const rNeg = computeRootSliderState(-0.1);
+    const rTwo = computeRootSliderState(0.2);
+    const rTan = computeRootSliderState(Math.exp(-1));
+    const rZero = computeRootSliderState(0.45);
+    if (rNeg.rootCount !== 1 || rTwo.rootCount !== 2 || !rTan.isTangent || rTan.rootCount !== 1 || rZero.rootCount !== 0) {
+      throw new Error('Root slider invariants failed');
     }
     for (const lab of LABS) {
       for (const preset of lab.presets) {
@@ -1558,12 +2284,17 @@
     showStaticTable: false,
     integralX: 2.2,
     integralShowFamily: true,
+    cq: cqCreateState('sacrifice1'),
+    mvtStep: 'const1',
+    mvtFn: 'sqrt',
+    mvtX: 4.0,
+    rootA: 0.20,
   };
 
   function selectLab(labId, presetKey) {
-    const lab = LAB_BY_ID[labId] || LABS[0];
-    uiState.labId = lab.id;
-    uiState.presetKey = presetKey && lab.presets.some(p => p.key === presetKey) ? presetKey : lab.presets[0].key;
+    const res = resolveLab(labId, presetKey) || { lab: LABS[0], presetKey: LABS[0].presets[0].key };
+    uiState.labId = res.lab.id;
+    uiState.presetKey = res.presetKey;
     uiState.stepIdx = 0;
     uiState.revealed = !uiState.predictMode;
     uiState.chosenOption = -1;
@@ -1572,9 +2303,10 @@
   function mount(container, opts) {
     if (!container) return;
     const normalized = typeof opts === 'string' ? { labId: opts } : opts;
-    if (normalized && normalized.labId && LAB_BY_ID[normalized.labId]) {
-      if (normalized.labId !== uiState.labId || (normalized.presetKey && normalized.presetKey !== uiState.presetKey)) {
-        selectLab(normalized.labId, normalized.presetKey);
+    if (normalized && normalized.labId) {
+      const res = resolveLab(normalized.labId, normalized.presetKey);
+      if (res && (res.lab.id !== uiState.labId || (normalized.presetKey && res.presetKey !== uiState.presetKey))) {
+        selectLab(res.lab.id, res.presetKey);
       }
     }
     render(container);
@@ -1671,12 +2403,117 @@
       `;
     })() : '';
 
+    const cqLiveHtml = (lab.interactiveQueue && presetKey === 'queue_circ') ? (() => {
+      const st = uiState.cq;
+      const ev = cqEval(st);
+      const modes = [
+        ['sacrifice1', '方案① 牺牲 1 格（容量 5）'],
+        ['size', '方案② 增设 size（容量 6）'],
+        ['tag', '方案③ 增设 tag（容量 6）'],
+      ];
+      return `
+        <div class="lab-cq-panel" id="cq-simulator-panel" data-cq-mode="${esc(st.mode)}">
+          <div class="lab-cq-head">
+            <strong>🎛️ 循环队列 3 约定实时交互模拟器（MaxSize = 6）</strong>
+            <div class="lab-cq-modes">
+              ${modes.map(([k, lbl]) => `<button type="button" class="lab-mvt-chip${st.mode === k ? ' active' : ''}" data-cq-mode="${k}">${esc(lbl)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="lab-cq-actions">
+            <button type="button" class="solid-sm" id="cq-btn-enq" data-cq-op="enq">➕ 入队 Enqueue</button>
+            <button type="button" class="ghost-sm" id="cq-btn-deq" data-cq-op="deq">➖ 出队 Dequeue</button>
+            <button type="button" class="ghost-sm" id="cq-btn-wrap" data-cq-op="wrap">🔄 演示环回（rear&lt;front）</button>
+            <button type="button" class="ghost-sm" id="cq-btn-reset" data-cq-op="reset">↺ 重置空队</button>
+          </div>
+          <div class="lab-cq-status${st.isErr ? ' is-err' : ''}" id="cq-status-line">${esc(st.lastOp)}</div>
+          <div class="lab-svg-wrap" id="cq-live-svg">${renderCircularRingSvg(st)}</div>
+          <div class="lab-formula-grid" id="cq-formula-grid">
+            <span>当前约定：<b>${esc(ev.modeLabel)}</b></span>
+            <span>判空公式：<code>${esc(ev.emptyFormula)}</code> → <b class="${ev.isEmpty ? 'warn' : 'ok'}">${ev.isEmpty ? 'TRUE（队空）' : 'false'}</b></span>
+            <span>判满公式：<code>${esc(ev.fullFormula)}</code> → <b class="${ev.isFull ? 'bad' : 'ok'}">${ev.isFull ? 'TRUE（队满）' : 'false'}</b></span>
+            <span>队长公式：<b>${esc(ev.lenFormula)}</b>（上限 ${ev.cap}）</span>
+          </div>
+          <div class="lab-code-line"><code id="cq-code-line">${esc(st.lastCode)}</code></div>
+        </div>
+      `;
+    })() : '';
+
+    const mvtLiveHtml = lab.interactiveMvt ? (presetKey === 'root_slider' ? (() => {
+      const rst = computeRootSliderState(uiState.rootA);
+      const quicks = [
+        [-0.10, 'a = −0.10 (1根)'],
+        [0.00, 'a = 0 (临界1根)'],
+        [0.20, 'a = 0.20 (2根)'],
+        [Number(Math.exp(-1).toFixed(4)), 'a = e⁻¹ ≈ 0.368 (相切!)'],
+        [0.45, 'a = 0.45 (0根·连续)'],
+      ];
+      return `
+        <div class="lab-mvt-panel" id="mvt-root-playground">
+          <div class="lab-mvt-head">
+            <strong>🎛️ 水平线截根滑块：方程 xe⁻ˣ − a = 0 实根数与 1/(xe⁻ˣ − a) 连续性</strong>
+            <div class="lab-mvt-quick">
+              ${quicks.map(([val, lbl]) => `<button type="button" class="lab-mvt-chip${Math.abs(rst.a - val) < 0.001 ? ' active' : ''}" data-mvt-a="${val}">${esc(lbl)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="lab-slider-row">
+            <label for="mvt-a-slider">参数 a = <strong id="mvt-a-val">${rst.a.toFixed(rst.isTangent ? 4 : 2)}</strong></label>
+            <input type="range" id="mvt-a-slider" min="-0.25" max="0.55" step="0.01" value="${rst.a.toFixed(2)}">
+            <span class="lab-mono-pill" id="mvt-root-pill">实根数：${rst.rootCount}</span>
+          </div>
+          <div class="lab-svg-wrap" id="mvt-root-svg">${renderXeMinusXSvg(rst)}</div>
+          <div class="lab-formula-grid" id="mvt-root-metrics">
+            <span>区间状态：<b>${esc(rst.regime)}</b></span>
+            <span>实根坐标：<b>${rst.roots.length ? rst.roots.map(r => r.toFixed(3)).join('，') : '无实根'}</b></span>
+            <span>右端极限：<code>lim(xe⁻ˣ−a) = ${rst.rightLimit.toFixed(2)}</code></span>
+            <span>连续性判定：<b>${esc(rst.contNote)}</b></span>
+          </div>
+        </div>
+      `;
+    })() : (() => {
+      const mst = computeMvtState(uiState.mvtStep, uiState.mvtFn, uiState.mvtX);
+      const stepBtns = [
+        ['const1', 'Δ = 1（固定）'],
+        ['sinx', 'Δ = sin x（有界变号）'],
+        ['sqrtx', 'Δ = √x（慢增无界）'],
+        ['linx', 'Δ = x（线性无界）'],
+      ];
+      const fnBtns = [
+        ['sqrt', 'f(x) = √x'],
+        ['ln', 'f(x) = ln x'],
+      ];
+      return `
+        <div class="lab-mvt-panel" id="mvt-secant-playground" data-mvt-step="${esc(mst.stepType)}" data-mvt-fn="${esc(mst.fnType)}">
+          <div class="lab-mvt-head">
+            <strong>🎛️ 拉格朗日中值定理：割线 vs 切线与移动中值点 ξₓ ∈ (x, x+Δ)</strong>
+            <div class="lab-mvt-btn-row">
+              ${fnBtns.map(([k, lbl]) => `<button type="button" class="lab-mvt-chip${mst.fnType === k ? ' active' : ''}" data-mvt-fn="${k}">${esc(lbl)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="lab-mvt-btn-row">
+            ${stepBtns.map(([k, lbl]) => `<button type="button" class="lab-mvt-chip${mst.stepType === k ? ' active' : ''}" data-mvt-step="${k}">${esc(lbl)}</button>`).join('')}
+          </div>
+          <div class="lab-slider-row">
+            <label for="mvt-x-slider">起点 x = <strong id="mvt-x-val">${mst.x.toFixed(1)}</strong></label>
+            <input type="range" id="mvt-x-slider" min="1.5" max="20" step="0.5" value="${mst.x.toFixed(1)}">
+            <span class="lab-mono-pill" id="mvt-limit-pill">${esc(mst.limitText)}</span>
+          </div>
+          <div class="lab-svg-wrap" id="mvt-live-svg">${renderMvtSecantSvg(mst)}</div>
+          <div class="lab-formula-grid" id="mvt-metrics">
+            <span>步长 Δ(${mst.x.toFixed(1)}) = <b>${mst.delta.toFixed(3)}</b></span>
+            <span>移动中值点 ξₓ = <b>${mst.xi.toFixed(3)}</b></span>
+            <span>割线斜率 = f'(ξₓ) = <b>${mst.secSlope.toFixed(4)}</b>（≠ 左端 f'(x)=${mst.leftSlope.toFixed(4)}）</span>
+            <span>差值 f(x+Δ)−f(x) = <b>${mst.diff.toFixed(4)}</b></span>
+          </div>
+        </div>
+      `;
+    })()) : '';
+
     container.innerHTML = `
       <section class="lab-shell" data-lab-active="${esc(lab.id)}" data-lab-step="${uiState.stepIdx}">
         <div class="lab-header">
           <div>
             <h2>⚙️ 数一直观 &amp; 408 机制步进实验室（100% 离线可用）</h2>
-            <p class="lab-sub">涵盖高数变上限积分直观实验室 + 8 大 408 核心机制确定性模拟 · 支持「上一步 / 下一步 / 重置 / 先预测后揭示 / 静态步骤表」，在线与离线单文件一致运行。</p>
+            <p class="lab-sub">涵盖高数积分/中值定理直观实验室 + 8 大 408 核心机制确定性模拟 · 支持实时滑块/环形队列模拟与「先预测后揭示 / 静态步骤表」，在线与离线单文件一致运行。</p>
           </div>
           <div class="lab-toggles">
             <label class="lab-switch"><input type="checkbox" id="lab-predict-toggle" ${uiState.predictMode ? 'checked' : ''}> 先预测后揭示</label>
@@ -1696,6 +2533,8 @@
           </div>
 
           ${integralLiveHtml}
+          ${cqLiveHtml}
+          ${mvtLiveHtml}
 
           <div class="lab-controls">
             <button type="button" class="ghost-sm" data-lab-act="reset" ${uiState.stepIdx === 0 ? 'disabled' : ''}>⏮ 重置</button>
@@ -1784,6 +2623,85 @@
         render(container);
       });
     }
+    // v24.2 Circular Queue live simulator bindings
+    container.querySelectorAll('[data-cq-mode]').forEach(btn => {
+      if (btn.id === 'cq-simulator-panel') return;
+      btn.addEventListener('click', () => {
+        uiState.cq = cqApplyOp(uiState.cq, 'mode', btn.dataset.cqMode);
+        render(container);
+      });
+    });
+    container.querySelectorAll('[data-cq-op]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        uiState.cq = cqApplyOp(uiState.cq, btn.dataset.cqOp);
+        render(container);
+      });
+    });
+    // v24.2 MVT Secant & Step-Size live simulator bindings
+    container.querySelectorAll('[data-mvt-step]').forEach(btn => {
+      if (btn.id === 'mvt-secant-playground') return;
+      btn.addEventListener('click', () => {
+        uiState.mvtStep = btn.dataset.mvtStep;
+        render(container);
+      });
+    });
+    container.querySelectorAll('[data-mvt-fn]').forEach(btn => {
+      if (btn.id === 'mvt-secant-playground') return;
+      btn.addEventListener('click', () => {
+        uiState.mvtFn = btn.dataset.mvtFn;
+        render(container);
+      });
+    });
+    const mvtXSlider = container.querySelector('#mvt-x-slider');
+    if (mvtXSlider) {
+      mvtXSlider.addEventListener('input', () => {
+        uiState.mvtX = Number(mvtXSlider.value);
+        const mst = computeMvtState(uiState.mvtStep, uiState.mvtFn, uiState.mvtX);
+        const xv = container.querySelector('#mvt-x-val');
+        const lp = container.querySelector('#mvt-limit-pill');
+        const sv = container.querySelector('#mvt-live-svg');
+        const mt = container.querySelector('#mvt-metrics');
+        if (xv) xv.textContent = mst.x.toFixed(1);
+        if (lp) lp.textContent = mst.limitText;
+        if (sv) sv.innerHTML = renderMvtSecantSvg(mst);
+        if (mt) {
+          mt.innerHTML = `
+            <span>步长 Δ(${mst.x.toFixed(1)}) = <b>${mst.delta.toFixed(3)}</b></span>
+            <span>移动中值点 ξₓ = <b>${mst.xi.toFixed(3)}</b></span>
+            <span>割线斜率 = f'(ξₓ) = <b>${mst.secSlope.toFixed(4)}</b>（≠ 左端 f'(x)=${mst.leftSlope.toFixed(4)}）</span>
+            <span>差值 f(x+Δ)−f(x) = <b>${mst.diff.toFixed(4)}</b></span>
+          `;
+        }
+      });
+    }
+    container.querySelectorAll('[data-mvt-a]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        uiState.rootA = Number(btn.dataset.mvtA);
+        render(container);
+      });
+    });
+    const mvtASlider = container.querySelector('#mvt-a-slider');
+    if (mvtASlider) {
+      mvtASlider.addEventListener('input', () => {
+        uiState.rootA = Number(mvtASlider.value);
+        const rst = computeRootSliderState(uiState.rootA);
+        const av = container.querySelector('#mvt-a-val');
+        const rp = container.querySelector('#mvt-root-pill');
+        const sv = container.querySelector('#mvt-root-svg');
+        const mt = container.querySelector('#mvt-root-metrics');
+        if (av) av.textContent = rst.a.toFixed(rst.isTangent ? 4 : 2);
+        if (rp) rp.textContent = `实根数：${rst.rootCount}`;
+        if (sv) sv.innerHTML = renderXeMinusXSvg(rst);
+        if (mt) {
+          mt.innerHTML = `
+            <span>区间状态：<b>${esc(rst.regime)}</b></span>
+            <span>实根坐标：<b>${rst.roots.length ? rst.roots.map(r => r.toFixed(3)).join('，') : '无实根'}</b></span>
+            <span>右端极限：<code>lim(xe⁻ˣ−a) = ${rst.rightLimit.toFixed(2)}</code></span>
+            <span>连续性判定：<b>${esc(rst.contNote)}</b></span>
+          `;
+        }
+      });
+    }
     container.querySelectorAll('[data-lab-act]').forEach(btn => {
       btn.addEventListener('click', () => {
         const act = btn.dataset.labAct;
@@ -1816,13 +2734,20 @@
   const api = {
     LABS,
     LAB_BY_ID,
+    LAB_ALIASES,
+    resolveLab,
     buildSteps,
     computeKmpTables,
     computeIntegralState,
+    computeMvtState,
+    computeRootSliderState,
+    cqCreateState,
+    cqEval,
+    cqApplyOp,
     verifyAll,
     selectLab,
     mount,
-    getLabMeta: id => LAB_BY_ID[id] || null,
+    getLabMeta: id => (resolveLab(id)?.lab || LAB_BY_ID[id] || null),
     getState: () => Object.assign({}, uiState),
   };
 

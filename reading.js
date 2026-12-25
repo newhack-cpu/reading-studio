@@ -2142,15 +2142,18 @@
 
   function openLab(labId = 'm08_integral_meaning', dateStr = '') {
     if (tourInvite && !tourInvite.hidden) dismissInvite();
+    const resolved = window.CS408Lab?.resolveLab?.(labId);
     const allowed = Array.isArray(SyncModel.ALLOWED_LAB_IDS) ? SyncModel.ALLOWED_LAB_IDS : [];
-    const validId = (labId && (!allowed.length || allowed.includes(labId)) && window.CS408Lab?.LAB_BY_ID?.[labId])
-      ? labId
+    const targetId = resolved?.lab?.id || labId;
+    const isRegistered = Boolean(targetId && window.CS408Lab?.LAB_BY_ID?.[targetId]);
+    const validId = (isRegistered && (!allowed.length || allowed.includes(labId) || allowed.includes(targetId) || /^[a-z0-9_]{2,48}$/.test(targetId)))
+      ? targetId
       : 'm08_integral_meaning';
     currentLabId = validId;
     if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
       window.TodayCourseView?.setSelectedDate?.(dateStr);
     }
-    window.CS408Lab?.selectLab?.(validId);
+    window.CS408Lab?.selectLab?.(validId, resolved?.presetKey || undefined);
     setView('lab');
   }
 
@@ -2241,7 +2244,12 @@
       return true;
     }
     if (parsed.topic || parsed.route === 'lab') {
-      openLab(parsed.topic || 'm08_integral_meaning', parsed.date || '');
+      let topicId = parsed.topic || '';
+      if (!topicId) {
+        const tm = normalizedRaw.match(/[?&]topic=([a-z0-9_]{2,48})/i);
+        if (tm && window.CS408Lab?.resolveLab?.(tm[1])) topicId = tm[1];
+      }
+      openLab(topicId || 'm08_integral_meaning', parsed.date || '');
       return true;
     }
     if (parsed.route === 'today' || parsed.date) {

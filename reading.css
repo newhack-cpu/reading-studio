@@ -1364,6 +1364,43 @@ dialog.live-modal[open] { display: flex; flex-direction: column; overflow: hidde
 .lab-static-tbl th, .lab-static-table th { background: var(--paper); font-weight: 800; color: var(--muted); white-space: nowrap; }
 .lab-static-tbl tr.cur-row, .lab-static-table tr.is-cur { background: var(--green-soft); }
 
+/* v24.2 Interactive Circular Queue & MVT Secant/Root Simulators */
+.lab-cq-panel, .lab-mvt-panel {
+  display: grid; gap: 10px; padding: 13px 15px; border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--blue) 35%, var(--line));
+  background: color-mix(in srgb, var(--blue-soft) 32%, var(--surface));
+}
+.lab-cq-head, .lab-mvt-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 13.5px; color: var(--ink);
+}
+.lab-cq-modes, .lab-cq-actions, .lab-mvt-btn-row, .lab-mvt-quick {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+}
+.lab-mvt-chip {
+  padding: 5px 11px; border-radius: 8px; border: 1px solid var(--line-strong);
+  background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.lab-mvt-chip.active {
+  border-color: var(--green); background: var(--green-soft); color: var(--green);
+}
+.lab-cq-status {
+  padding: 7px 11px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line);
+  font-size: 12.5px; font-weight: 700; color: var(--blue);
+}
+.lab-cq-status.is-err { border-color: var(--red); background: var(--red-soft); color: var(--red); }
+.lab-formula-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 7px;
+  font-size: 12.5px; color: var(--text);
+}
+.lab-formula-grid span {
+  padding: 6px 9px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line);
+  line-height: 1.45;
+}
+.lab-formula-grid b.ok { color: var(--green); }
+.lab-formula-grid b.warn { color: var(--amber); }
+.lab-formula-grid b.bad { color: var(--red); }
+
 @media (max-width: 720px) {
   .tc-hero { padding: 12px 13px; }
   .tc-date-heading { font-size: 18px; }
