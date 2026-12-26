@@ -330,11 +330,12 @@
 
     // StudyNote companion button for handwritten math / 408 / test lessons
     if (lesson.subject === 'math1' || lesson.subject === 'cs408' || isTest) {
+      const packetDate = lesson.sourcePackageDate || resolved.requestedYmd;
       const snUri = root.SyncModel?.buildStudyNoteDeepLink
-        ? root.SyncModel.buildStudyNoteDeepLink({ date: resolved.requestedYmd, lessonId: lesson.lessonId || '' })
-        : `studynote://today?date=${encodeURIComponent(resolved.requestedYmd)}`;
+        ? root.SyncModel.buildStudyNoteDeepLink({ date: packetDate, lessonId: lesson.lessonId || '' })
+        : `studynote://today?date=${encodeURIComponent(packetDate)}`;
       actionBtns.push(
-        `<button type="button" class="ghost-sm tc-btn-sn" data-tc-open-uri="${esc(snUri)}" data-tc-uri-kind="studynote">✍️ 在 StudyNote 打开当日手写本</button>`
+        `<button type="button" class="ghost-sm tc-btn-sn" data-tc-open-uri="${esc(snUri)}" data-tc-uri-kind="studynote">✍️ 在 StudyNote 打开对应课包</button>`
       );
     }
 
