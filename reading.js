@@ -7,29 +7,34 @@
   const THEME_KEY = 'tablet-reading-theme-v1';
   const DRAFT_KEY = 'tablet-reading-drafts-v1';
   const PHONE_MODE_KEY = 'tablet-reading-phone-listen-v1';
+  const DEVICE_PREFS_KEY = 'study-hub-device-prefs-v1';
+  const PRIVATE_INDEX_KEY = 'reading-studio-private-course-index-v1';
+  const SCRATCHPAD_KEY = 'reading-studio-scratchpad-v1';
+  const LOCAL_SESSIONS_KEY = 'reading-studio-local-sessions-v1';
   const MAX_409_RETRIES = 3;
   const DEFAULT_GH_REPO = 'newhack-cpu/study-sync';
+  const DEFAULT_PRIVATE_INDEX_PATH = 'studynote/course-index-v2.json';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
   const DEFAULT_APK_META = {
-    versionCode: 29,
-    versionName: '4.1.1',
-    notes: 'v4.1.1：2023–2027 考研英一新纲热词补齐，无损新增 190 词 + 独立新纲热词书 151 词 + EPUB 5500 100% 覆盖 + 72 组近义辨析 / 155 条固定搭配，历史 FSRS 零丢失',
+    versionCode: 32,
+    versionName: '4.4.0',
+    notes: 'v4.4.0 三科统一今日学习主页、20分钟词汇预算与隔日语境验证：新增全天三科时间轴与平板/手机/分屏自适应工作台 + 闭卷检测锁定保护 + 20分钟速刷词卡与微练 + 义项级隔日语境验证（零篡改 FSRS 核心参数）+ 诚实学情口径分离与全 4 份共享模型跨端严格一致',
     downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: 'ef293e468e9a6dab6b32ed7330c5fdb3c7b415cd20d14be86b306abd82a3fbf9',
-    sizeBytes: 6563950,
+    sha256: '333e43af79ba98bda1b26ecbeaf67d835e6c9a113283cb4ff21c211f4d3c3d35',
+    sizeBytes: 6822215,
   };
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
   const DEFAULT_STUDYNOTE_META = {
-    versionCode: 5,
-    versionName: '2.0.1',
+    versionCode: 7,
+    versionName: '2.2.0',
     packageName: 'com.darks.study.studynote',
-    notes: '红队实测修复：云端同步差集自动清理退役六级幽灵卡并净化英语一分区 + AI助教跨学科严格隔离 + 并发落盘原子锁与今日净学时精准校准 + 书架全本/笔迹页灵活导出',
+    notes: 'v2.2.0 82 天今日课程、手写草稿增量备份与原稿坐标保护、三档数学红笔批改覆盖层（只看原稿/看第一处问题/展开完整讲评）与 4 级离线渐进提示',
     downloadUrl: `${APK_PAGES_BASE}downloads/StudyNote-latest.apk`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: '4cd18cb70d759e7b191b147f8274c43c750f1a1e1fefa9e218a463f1a7d412ae',
-    sizeBytes: 131684,
+    sha256: '6359a4fca69ba40484bc374a530901d1dfc0dd587294dd471b44ca45b671e249',
+    sizeBytes: 311986,
   };
   const studyNoteMeta = Object.assign({}, DEFAULT_STUDYNOTE_META);
 
@@ -224,9 +229,23 @@
   // 3. Load Offline Dictionary (7,417 words from shared deck.js)
   const deckWords = window.studyDeck?.words || [];
   const wordByKey = new Map();
+  const wordById = new Map();
   for (const w of deckWords) {
     const k = SyncModel.normWord(w.word);
     if (!wordByKey.has(k)) wordByKey.set(k, w);
+    if (w.id != null) wordById.set(String(w.id), w);
+    wordById.set(`w:${k}`, w);
+  }
+  function resolveDeckWordObj(wordOrId) {
+    if (!wordOrId) return null;
+    if (typeof wordOrId === 'object') return wordOrId;
+    const raw = String(wordOrId).trim();
+    if (!raw) return null;
+    if (wordById.has(raw)) return wordById.get(raw);
+    const stripped = raw.startsWith('w:') ? raw.slice(2) : raw;
+    const k = SyncModel.normWord(stripped);
+    if (wordByKey.has(k)) return wordByKey.get(k);
+    return null;
   }
 
   // 4. Persistent State
@@ -238,9 +257,21 @@
   const rawState = loadJson(STORAGE_KEY, {});
   const state = {
     profile: Object.assign({ examTrack: 'kaoyan1', examDate: '2027-12-18', updatedAt: 0 }, rawState.profile || {}),
-    vocab: Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [], earlyReviewPrefs: {} }, rawState.vocab || {}),
+    vocab: Object.assign({
+      cards: {},
+      days: {},
+      events: [],
+      personal: [],
+      collectedQueue: [],
+      earlyReviewPrefs: {},
+      senseEvidence: {},
+      verifyQueue: {},
+      microDrillEvents: [],
+      undoneEventIds: [],
+    }, rawState.vocab || {}),
     reading: Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, rawState.reading || {}),
     listening: Object.assign({ attempts: [] }, rawState.listening || {}),
+    studyHub: Object.assign({ taskProgress: {}, taskEvents: [], drafts: {} }, rawState.studyHub || {}),
     suspectedDuplicates: Array.isArray(rawState.suspectedDuplicates) ? rawState.suspectedDuplicates : [],
     examLiveBrief: SyncModel.normalizeExamLiveBrief ? SyncModel.normalizeExamLiveBrief(rawState.examLiveBrief) : (rawState.examLiveBrief || null),
     customPassages: Array.isArray(rawState.customPassages) ? rawState.customPassages : [],
@@ -248,15 +279,92 @@
     lastAiAt: rawState.lastAiAt || 0,
   };
 
-  const ghConfig = Object.assign({ repo: DEFAULT_GH_REPO, path: 'sync/study-state.json', token: '', lastSyncAt: 0, dirtyAt: 0 }, loadJson(GH_KEY, {}));
+  // Device-local UI preferences ONLY (NEVER exported into cross-device study-state.json!)
+  const devicePrefs = Object.assign({
+    fontSize: 18,
+    leftRailOpen: true,
+    railWidthPreset: 'std', // narrow | std | wide
+    rightDrawerOpen: false,
+    rightDrawerTab: 'context', // context | scratchpad | nuance | studynote
+    vocabBudgetMinutes: 20,
+    autoSync: false, // explicit manual sync by default so "本机待同步" remains visible until manual sync
+  }, loadJson(DEVICE_PREFS_KEY, {}));
+
+  function saveDevicePrefs() {
+    try { localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify(devicePrefs)); } catch {}
+  }
+
+  // Runtime-fetched private course index cache (NEVER bundled into public files!)
+  let privateIndexCache = loadJson(PRIVATE_INDEX_KEY, null);
+  let privateIndexSyncing = false;
+  let privateIndexLastError = '';
+
+  function savePrivateIndexCache() {
+    try {
+      if (privateIndexCache) localStorage.setItem(PRIVATE_INDEX_KEY, JSON.stringify(privateIndexCache));
+      else localStorage.removeItem(PRIVATE_INDEX_KEY);
+      return { ok: true, quotaExceeded: false };
+    } catch (err) {
+      const isQuota = Boolean(
+        err && (
+          err.name === 'QuotaExceededError' ||
+          err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+          err.code === 22 ||
+          err.code === 1014 ||
+          /quota/i.test(String(err.message || ''))
+        )
+      );
+      return { ok: false, quotaExceeded: isQuota, error: err?.message || 'storage_write_failed' };
+    }
+  }
+
+  function getPrivateCourseIndex() {
+    if (privateIndexCache && privateIndexCache.index && typeof privateIndexCache.index === 'object') {
+      return {
+        index: privateIndexCache.index,
+        meta: {
+          ...(privateIndexCache.meta || {}),
+          visibility: 'private',
+          offlineCached: privateIndexCache.meta?.offlineCached !== false,
+          syncing: privateIndexSyncing,
+          error: privateIndexLastError || privateIndexCache.meta?.error || '',
+        },
+      };
+    }
+    return null;
+  }
+
+  function getPrivateIndexMeta() {
+    if (privateIndexCache && privateIndexCache.meta) {
+      return {
+        ...privateIndexCache.meta,
+        syncing: privateIndexSyncing,
+        error: privateIndexLastError || privateIndexCache.meta.error || '',
+      };
+    }
+    return {
+      visibility: 'public',
+      offlineCached: false,
+      lastSyncedAt: 0,
+      syncing: privateIndexSyncing,
+      error: privateIndexLastError,
+    };
+  }
+
+  const ghConfig = Object.assign({ repo: DEFAULT_GH_REPO, path: 'sync/study-state.json', token: '', apiBase: '', lastSyncAt: 0, dirtyAt: 0 }, loadJson(GH_KEY, {}));
   if (!String(ghConfig.repo || '').trim()) ghConfig.repo = DEFAULT_GH_REPO;
   const aiConfig = Object.assign({ key: '', model: 'deepseek-flash' }, loadJson(AI_KEY, {}));
   const LISTEN_TAGS = SyncModel.LISTENING_ERROR_TAGS || ['生词卡壳', '连读吞音没听出', '同义替换没反应', '预读太慢漏听', '被原词陷阱带偏'];
   const AUTO_SYNC_DEBOUNCE_MS = 5500;
 
   function saveState() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-    catch { toast('本地保存空间不足，请先导出备份'); }
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      return true;
+    } catch {
+      toast('⚠️ 浏览器本地保存空间不足（QuotaExceededError），请先导出本地备份 JSON');
+      return false;
+    }
   }
   function saveGh() { localStorage.setItem(GH_KEY, JSON.stringify(ghConfig)); }
   function saveAi() { localStorage.setItem(AI_KEY, JSON.stringify(aiConfig)); }
@@ -279,7 +387,7 @@
   }
 
   // UI Runtime State
-  let view = 'library'; // library | studio | mistakes | vocab | analytics
+  let view = 'today'; // today | library | studio | fastvocab | lab | listening | mistakes | vocab | analytics
   let libMode = 'passages'; // passages | sets
   let filterTier = (state.profile.examTrack === 'kaoyan1' || state.profile.examTrack === 'kaoyan2') ? 'L3' : 'ALL';
   let filterStatus = 'ALL';
@@ -308,7 +416,77 @@
   let showReadingGuide = true;
   let evidenceTargetQ = null; // question number currently picking evidence for (optional, pre- or post-submit)
   let submittingGuard = false;
-  let fontSize = 18;
+  let fontSize = Math.max(14, Math.min(26, Number(devicePrefs.fontSize || 18)));
+  let articleScrollAnchor = { passageId: '', paraNo: 1, offsetRatio: 0 };
+  let activeQuestionId = null;
+  let selectedStudyNoteTask = null;
+  let lastLayoutTier = '';
+  let mobileLeftOverlayOpen = false;
+  let mobileRightOverlayOpen = false;
+  let studioSplitPane = 'article'; // article | questions (for <= 767px split-screen)
+
+  // In-Article Context-Sense Practice state (preserved across resize/rotation/half-screen split; ZERO hardcoded default word!)
+  const ctxPractice = {
+    word: '',
+    senseId: '',
+    stage: 'day1',
+    useArticleQuote: false,
+    passageId: '',
+    articleQuote: '',
+    taskId: '',
+    questionId: '',
+    revealed: false,
+    sawAnswerFirst: false,
+    lastResult: null,
+    lastEventId: null,
+  };
+
+  const savedLocalSessions = loadJson(LOCAL_SESSIONS_KEY, {});
+  const restoredDrillSession = window.VocabVerifyEngine?.restoreMicroDrillSession
+    ? window.VocabVerifyEngine.restoreMicroDrillSession(savedLocalSessions?.drillSession)
+    : (savedLocalSessions?.drillSession || null);
+  // Full-Screen Fast Vocab Mode state
+  const fvState = {
+    mode: 'budget', // budget | verify | drill
+    budgetMinutes: [5, 10, 20, 30].includes(Number(devicePrefs.vocabBudgetMinutes)) ? Number(devicePrefs.vocabBudgetMinutes) : 20,
+    session: null,
+    budgetStartedAt: 0,
+    slotPos: 0,
+    completedSlotIds: [],
+    revealed: false,
+    lastAction: null,
+    lastRatedSummary: null,
+    wrapUpInfo: null,
+    verifyCohort: null,
+    verifyPos: 0,
+    verifyRevealed: false,
+    verifySawFirst: false,
+    verifyLastResult: null,
+    verifyPendingItem: null,
+    drillType: restoredDrillSession?.drillType || 'sentence_sense',
+    drillSession: restoredDrillSession,
+    drillRevealed: false,
+    drillLastOutcome: restoredDrillSession?.lastFeedback || null,
+  };
+  let fvTimerHandle = null;
+
+  function saveLocalSessions() {
+    try {
+      const serializedDrill = window.VocabVerifyEngine?.serializeMicroDrillSession
+        ? window.VocabVerifyEngine.serializeMicroDrillSession(fvState.drillSession)
+        : (fvState.drillSession || null);
+      localStorage.setItem(LOCAL_SESSIONS_KEY, JSON.stringify({
+        drillSession: serializedDrill,
+        updatedAt: Date.now(),
+      }));
+    } catch {}
+  }
+
+  // Vector Scratchpad Strokes (device-local, preserved across rotation & split-screen resize)
+  let scratchpadTool = 'pen'; // pen | marker | eraser
+  let scratchpadStrokes = Array.isArray(loadJson(SCRATCHPAD_KEY, [])) ? loadJson(SCRATCHPAD_KEY, []) : [];
+  let scratchpadDrawing = false;
+  let scratchpadActiveStroke = null;
   let timerHandle = null;
   let syncing = false;
   let autoSyncTimer = null;
@@ -390,6 +568,11 @@
     toastEl.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+  }
+
+  function hideToast() {
+    clearTimeout(toastTimer);
+    if (toastEl) toastEl.classList.remove('show');
   }
 
   function esc(s) {
@@ -728,7 +911,16 @@
     return false;
   }
 
+  function isClosedBookLockedNow() {
+    if (window.TodayCourseView?.isClosedBookLocked?.()) return true;
+    if (view === 'studio' && isIndependentPreSubmit()) return true;
+    return false;
+  }
+
   function isLookupBlockedNow(rawWord = '') {
+    if (window.TodayCourseView?.isClosedBookLocked?.()) {
+      return { blocked: true, reason: 'closed_book_task' };
+    }
     if (view !== 'studio' || currentAttempt()) return { blocked: false, reason: '' };
     if (currentExamMode() === 'independent_test') {
       return { blocked: true, reason: 'independent_test' };
@@ -1114,7 +1306,7 @@
   function flushOnLeave() {
     saveReadingDraft();
     window.ListeningStudio?.saveDraftNow?.();
-    if (isSyncConfigured() && hasUnsyncedChanges() && !syncing && navigator.onLine !== false) {
+    if (devicePrefs.autoSync && isSyncConfigured() && hasUnsyncedChanges() && !syncing && navigator.onLine !== false) {
       clearTimeout(autoSyncTimer);
       autoSyncTimer = null;
       syncWithGitHub({ silent: true, auto: true, reason: 'page-leave' });
@@ -1258,10 +1450,13 @@
 
   function scheduleAutoPush(reason = '') {
     clearTimeout(autoSyncTimer);
+    // Explicit manual sync by default so "本机待同步" stays clearly visible until user syncs;
+    // auto-push runs ONLY if user opted in via devicePrefs.autoSync.
+    if (!devicePrefs.autoSync) return;
     if (!isSyncConfigured() || !hasUnsyncedChanges()) return;
     autoSyncTimer = setTimeout(() => {
       autoSyncTimer = null;
-      if (!isSyncConfigured() || !hasUnsyncedChanges()) return;
+      if (!devicePrefs.autoSync || !isSyncConfigured() || !hasUnsyncedChanges()) return;
       if (navigator.onLine === false) return;
       if (syncing) {
         pendingAutoPush = true;
@@ -1272,7 +1467,7 @@
   }
 
   function runStartupSilentPull() {
-    if (!isSyncConfigured() || navigator.onLine === false) return;
+    if (!devicePrefs.autoSync || !isSyncConfigured() || navigator.onLine === false) return;
     setTimeout(() => {
       if (!syncing && isSyncConfigured() && navigator.onLine !== false) {
         syncWithGitHub({ silent: true, pullOnly: !hasUnsyncedChanges(), auto: true });
@@ -1293,7 +1488,7 @@
       lbl.textContent = '同步中…';
     } else if (unsynced) {
       dot.className = 'dot dirty';
-      lbl.textContent = configured ? '待同步' : '有改动 · 同步';
+      lbl.textContent = '本机待同步';
     } else if (configured) {
       dot.className = 'dot ok';
       lbl.textContent = ghConfig.lastSyncAt ? '已同步' : 'GitHub 同步';
@@ -1305,7 +1500,7 @@
     if (syncBtn) {
       syncBtn.classList.toggle('has-unsynced', unsynced && !syncing);
       syncBtn.title = unsynced
-        ? (configured ? '有未推送的本地改动（将在几秒内自动同步，点此可立即同步）' : '有未同步的本地学习记录（点此配置 GitHub 私有库同步）')
+        ? (configured ? '本机有未同步的学习记录，点击立即与私有库双向同步' : '本机待同步：请先到「学情与同步」填写私有库 PAT')
         : '与 GitHub 私有库双向同步';
     }
     const vBadge = document.getElementById('vocab-badge');
@@ -1320,8 +1515,13 @@
     const track = SyncModel.EXAM_TRACKS[state.profile.examTrack] || SyncModel.EXAM_TRACKS.kaoyan1;
     const dl = SyncModel.daysUntil(state.profile.examDate);
     const dlLabel = dl == null ? '' : (dl > 0 ? ` · 距考 ${dl} 天` : (dl === 0 ? ' · 今日开考' : ` · 已过考期 (${state.profile.examDate || '历史'})`));
-    const offlineHint = location.protocol === 'file:' ? '离网单文件模式' : '在线 / PWA 缓存';
-    document.getElementById('top-sub').textContent = `${track.label}${dlLabel} · 题库 ${allPassages().length} 篇 · ${offlineHint}`;
+    const offlineHint = isFileProtocol() ? '离网单文件模式' : '在线 / PWA 缓存';
+    const topSub = document.getElementById('top-sub');
+    if (topSub) topSub.textContent = `${track.label}${dlLabel} · 题库 ${allPassages().length} 篇 · ${offlineHint}`;
+    const filePill = document.getElementById('file-mode-pill');
+    if (filePill) filePill.hidden = !isFileProtocol();
+    refreshLeftRail();
+    applyClosedBookLockdown();
   }
 
   // ---- UTF-8 safe Base64 for GitHub Contents API ----
@@ -1362,6 +1562,167 @@
     }
   }
 
+  function getGitHubApiBase() {
+    const raw = String(window.__READING_GH_API_BASE__ || ghConfig.apiBase || '').trim().replace(/\/+$/, '');
+    if (raw && (/^https:\/\/api\.github\.com$/i.test(raw) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(raw))) {
+      return raw;
+    }
+    return 'https://api.github.com';
+  }
+
+  function extractShaFromEtag(res) {
+    try {
+      const raw = String(res?.headers?.get?.('etag') || '').replace(/^W\//i, '').replace(/"/g, '').trim();
+      return /^[0-9a-f]{40}$/i.test(raw) ? raw : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function isGitHubContentsEnvelope(obj) {
+    return Boolean(
+      obj && typeof obj === 'object' && !Array.isArray(obj) &&
+      typeof obj.sha === 'string' && obj.sha.trim() &&
+      ('content' in obj || 'encoding' in obj)
+    );
+  }
+
+  async function pullPrivateCourseIndex(opts = {}) {
+    const { silent = false } = opts;
+    const repo = normalizeRepo(opts.repo || ghConfig.repo) || DEFAULT_GH_REPO;
+    const token = String(opts.token || ghConfig.token || '').trim();
+    if (!token) {
+      if (!silent) toast('尚未配置私有库 PAT，当前展示公共脱敏课表（请到「学情与同步」填写 PAT 后同步）');
+      return { ok: false, reason: 'unconfigured' };
+    }
+    if (navigator.onLine === false) {
+      privateIndexLastError = '当前离线，已继续使用本地离线缓存';
+      if (!silent) toast(privateIndexLastError);
+      refreshLeftRail();
+      return { ok: false, reason: 'offline' };
+    }
+    if (privateIndexSyncing) return { ok: false, reason: 'busy' };
+    privateIndexSyncing = true;
+    privateIndexLastError = '';
+    refreshLeftRail();
+    try {
+      const apiBase = opts.apiBase || getGitHubApiBase();
+      const baseHeaders = {
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+      };
+      const rawHeaders = { ...baseHeaders, Accept: 'application/vnd.github.raw+json' };
+      const objHeaders = { ...baseHeaders, Accept: 'application/vnd.github.object+json' };
+      const jsonHeaders = { ...baseHeaders, Accept: 'application/vnd.github+json' };
+      const url = `${apiBase}/repos/${repo}/contents/${DEFAULT_PRIVATE_INDEX_PATH}`;
+
+      const res = await fetchWithTimeout(url, { headers: rawHeaders, cache: 'no-store' });
+      let parsed = null;
+      let sha = extractShaFromEtag(res);
+
+      if (res.status === 404) throw new Error('私有库未找到 course-index-v2.json');
+      if (res.status === 401) throw new Error('PAT 已失效（HTTP 401）');
+
+      const fetchViaBlobFallback = async (knownSha = '') => {
+        let blobSha = knownSha;
+        if (!blobSha) {
+          const metaRes = await fetchWithTimeout(url, { headers: objHeaders, cache: 'no-store' });
+          if (!metaRes.ok) {
+            throw new Error(metaRes.status === 401 ? 'PAT 已失效（HTTP 401）' : `拉取私有课表元数据失败（HTTP ${metaRes.status}）`);
+          }
+          const metaObj = await metaRes.json();
+          blobSha = typeof metaObj?.sha === 'string' ? metaObj.sha.trim() : '';
+          const inlineB64 = typeof metaObj?.content === 'string' ? metaObj.content.replace(/\s+/g, '') : '';
+          if (inlineB64) return { parsedObj: JSON.parse(fromBase64Utf8(inlineB64)), resolvedSha: blobSha };
+        }
+        if (!blobSha) throw new Error('私有课表缺少 Blob SHA，无法回退拉取');
+        const blobRes = await fetchWithTimeout(`${apiBase}/repos/${repo}/git/blobs/${blobSha}`, { headers: jsonHeaders, cache: 'no-store' });
+        if (!blobRes.ok) throw new Error(`拉取私有课表 Blob 失败（HTTP ${blobRes.status}）`);
+        const blobData = await blobRes.json();
+        const blobB64 = typeof blobData?.content === 'string' ? blobData.content.replace(/\s+/g, '') : '';
+        if (!blobB64) throw new Error('私有课表 Blob 内容为空');
+        return { parsedObj: JSON.parse(fromBase64Utf8(blobB64)), resolvedSha: blobSha };
+      };
+
+      if (res.status === 403) {
+        const fb = await fetchViaBlobFallback('');
+        parsed = fb.parsedObj;
+        sha = fb.resolvedSha || sha;
+      } else if (!res.ok) {
+        throw new Error(`拉取私有课表失败（HTTP ${res.status}）`);
+      } else {
+        const rawText = (await res.text()).trim();
+        if (!rawText) {
+          const fb = await fetchViaBlobFallback(sha);
+          parsed = fb.parsedObj;
+          sha = fb.resolvedSha || sha;
+        } else {
+          const obj = JSON.parse(rawText);
+          if (isGitHubContentsEnvelope(obj) && !Array.isArray(obj.days)) {
+            sha = obj.sha.trim();
+            const rawB64 = typeof obj.content === 'string' ? obj.content.replace(/\s+/g, '') : '';
+            if (rawB64) {
+              parsed = JSON.parse(fromBase64Utf8(rawB64));
+            } else {
+              const fb = await fetchViaBlobFallback(sha);
+              parsed = fb.parsedObj;
+              sha = fb.resolvedSha || sha;
+            }
+          } else {
+            parsed = obj;
+          }
+        }
+      }
+
+      if (!parsed || typeof parsed !== 'object') throw new Error('私有课表内容为空');
+      const validated = SyncModel.validateCourseIndex ? SyncModel.validateCourseIndex(parsed) : { valid: Boolean(parsed?.days?.length), planVersion: parsed?.planVersion || '' };
+      if (!validated || !validated.valid) {
+        throw new Error(`私有课表结构校验未通过（${validated?.error || 'invalid'}）`);
+      }
+      const nextCache = {
+        index: parsed,
+        meta: {
+          planVersion: validated.planVersion || parsed.planVersion || 'private',
+          visibility: 'private',
+          lastSyncedAt: Date.now(),
+          offlineCached: true,
+          repo,
+          path: DEFAULT_PRIVATE_INDEX_PATH,
+          sha,
+          error: '',
+        },
+      };
+      privateIndexCache = nextCache;
+      const saveRes = savePrivateIndexCache();
+      if (!saveRes.ok) {
+        privateIndexCache.meta.offlineCached = false;
+        privateIndexLastError = saveRes.quotaExceeded
+          ? '浏览器本地存储空间不足（QuotaExceededError），未能写入离线缓存'
+          : '写入本机离线缓存失败';
+        privateIndexCache.meta.error = privateIndexLastError;
+        if (!silent) {
+          toast(`⚠️ 私有课表已载入内存（${privateIndexCache.meta.planVersion}），但${privateIndexLastError}（刷新后需重新拉取）`);
+        }
+        return { ok: true, planVersion: privateIndexCache.meta.planVersion, offlineCached: false, quotaExceeded: saveRes.quotaExceeded };
+      }
+      privateIndexLastError = '';
+      if (!silent) toast(`✓ 私有课表已更新（${privateIndexCache.meta.planVersion}）并写入本机离线缓存`);
+      return { ok: true, planVersion: privateIndexCache.meta.planVersion, offlineCached: true };
+    } catch (err) {
+      const isFileCors = isFileProtocol() && (err instanceof TypeError || /failed to fetch/i.test(String(err?.message || '')));
+      privateIndexLastError = isFileCors
+        ? 'file:// 离线单文件模式下浏览器拦截了跨域请求（Origin: null），请改用「导出/导入本地备份 JSON」或 https:// PWA 版'
+        : (err?.message || '拉取私有课表失败');
+      if (!silent) toast(`⚠️ ${privateIndexLastError}${privateIndexCache ? '（已保留上次离线缓存）' : ''}`);
+      return { ok: false, error: privateIndexLastError };
+    } finally {
+      privateIndexSyncing = false;
+      refreshLeftRail();
+      applyClosedBookLockdown();
+      if (view === 'today' || view === 'analytics') renderKeepScroll();
+    }
+  }
+
   async function syncWithGitHub(optsOrRetry = false) {
     const opts = typeof optsOrRetry === 'object' && optsOrRetry !== null
       ? optsOrRetry
@@ -1399,67 +1760,129 @@
     let shouldRetryAfter = false;
     let pulledFresh = false;
     let handled409Retry = false;
+    const apiBase = getGitHubApiBase();
     try {
-      const url = `https://api.github.com/repos/${repo}/contents/${path}`;
-      const headers = {
+      const url = `${apiBase}/repos/${repo}/contents/${path}`;
+      const baseHeaders = {
         Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
       };
-      const getRes = await fetchWithTimeout(url, { headers, cache: 'no-store' });
-      let remote = {};
-      let sha = '';
-      if (getRes.status === 200) {
-        let meta;
-        try {
-          meta = await getRes.json();
-        } catch {
-          throw new Error('云端同步元数据损坏（JSON 解析失败），已中止写入以保护数据');
+      const rawHeaders = { ...baseHeaders, Accept: 'application/vnd.github.raw+json' };
+      const objHeaders = { ...baseHeaders, Accept: 'application/vnd.github.object+json' };
+      const headers = { ...baseHeaders, Accept: 'application/vnd.github+json' };
+
+      const pullBlobBySha = async (blobSha) => {
+        const blobRes = await fetchWithTimeout(`${apiBase}/repos/${repo}/git/blobs/${blobSha}`, { headers, cache: 'no-store' });
+        if (blobRes.status === 401 || blobRes.status === 403 || blobRes.status === 429) {
+          const e = new Error(blobRes.status === 401 ? 'GitHub Token 已失效（HTTP 401），请更新 PAT' : `GitHub 权限不足或触发限流（HTTP ${blobRes.status}），请检查同步配置`);
+          e.httpStatus = blobRes.status;
+          throw e;
         }
+        if (!blobRes.ok) {
+          const e = new Error(`拉取大文件 Blob 失败（HTTP ${blobRes.status}）`);
+          e.httpStatus = blobRes.status;
+          throw e;
+        }
+        let blobData;
+        try {
+          blobData = await blobRes.json();
+        } catch {
+          throw new Error('云端大文件 Blob 响应损坏，已中止写入以保护数据');
+        }
+        const blobB64 = typeof blobData?.content === 'string' ? blobData.content.replace(/\s+/g, '') : '';
+        if (!blobB64) throw new Error('云端同步文件返回空内容，已中止写入以防覆盖远端记录');
+        return blobB64;
+      };
+
+      const fetchStateViaObjectAndBlob = async () => {
+        const metaRes = await fetchWithTimeout(url, { headers: objHeaders, cache: 'no-store' });
+        if (metaRes.status === 404) return { exists: false, parsedRemote: {}, resolvedSha: '' };
+        if (!metaRes.ok) {
+          const e = new Error(
+            metaRes.status === 401 ? 'GitHub Token 已失效（HTTP 401），请到「学情与同步」更新 PAT'
+            : metaRes.status === 403 ? 'GitHub 权限不足或触发限流（HTTP 403），请检查 Token 的 Contents 读写权限'
+            : metaRes.status === 429 ? 'GitHub API 触发限流（HTTP 429），请稍后重试'
+            : `拉取失败（HTTP ${metaRes.status}），请检查仓库名和 Token 权限`
+          );
+          e.httpStatus = metaRes.status;
+          throw e;
+        }
+        let meta;
+        try { meta = await metaRes.json(); }
+        catch { throw new Error('云端同步元数据损坏（JSON 解析失败），已中止写入以保护数据'); }
         if (!meta || typeof meta !== 'object' || Array.isArray(meta) || typeof meta.sha !== 'string' || !meta.sha.trim()) {
           throw new Error('云端同步响应格式异常（缺少合法 sha），已中止写入以保护数据');
         }
-        sha = meta.sha.trim();
+        const resolvedSha = meta.sha.trim();
         let rawB64 = typeof meta.content === 'string' ? meta.content.replace(/\s+/g, '') : '';
-        // GitHub Contents API omits `content` when file exceeds 1 MB — fall back to Git Blobs API
-        if (!rawB64 && sha) {
-          const blobRes = await fetchWithTimeout(`https://api.github.com/repos/${repo}/git/blobs/${sha}`, { headers, cache: 'no-store' });
-          if (blobRes.status === 401 || blobRes.status === 403 || blobRes.status === 429) {
-            const e = new Error(blobRes.status === 401 ? 'GitHub Token 已失效（HTTP 401），请更新 PAT' : `GitHub 权限不足或触发限流（HTTP ${blobRes.status}），请检查同步配置`);
-            e.httpStatus = blobRes.status;
-            throw e;
+        if (!rawB64) rawB64 = await pullBlobBySha(resolvedSha);
+        let parsedObj;
+        try { parsedObj = JSON.parse(fromBase64Utf8(rawB64)); }
+        catch { throw new Error('云端同步 JSON 内容损坏（Base64/JSON 解析失败），已中止同步以保护数据'); }
+        return { exists: true, parsedRemote: parsedObj, resolvedSha };
+      };
+
+      const getRes = await fetchWithTimeout(url, { headers: rawHeaders, cache: 'no-store' });
+      let remote = {};
+      let sha = '';
+      if (getRes.status === 200) {
+        const rawText = (await getRes.text()).trim();
+        if (!rawText) {
+          const fb = await fetchStateViaObjectAndBlob();
+          if (fb.exists) {
+            remote = fb.parsedRemote;
+            sha = fb.resolvedSha;
+            pulledFresh = true;
           }
-          if (!blobRes.ok) {
-            const e = new Error(`拉取大文件 Blob 失败（HTTP ${blobRes.status}）`);
-            e.httpStatus = blobRes.status;
-            throw e;
-          }
-          let blobData;
+        } else {
+          let obj;
           try {
-            blobData = await blobRes.json();
+            obj = JSON.parse(rawText);
           } catch {
-            throw new Error('云端大文件 Blob 响应损坏，已中止写入以保护数据');
+            throw new Error('云端同步 JSON 内容损坏（JSON 解析失败），已中止写入以保护数据');
           }
-          rawB64 = typeof blobData?.content === 'string' ? blobData.content.replace(/\s+/g, '') : '';
+          if (isGitHubContentsEnvelope(obj) && !obj.vocab && !obj.reading && !obj.profile) {
+            sha = obj.sha.trim();
+            let rawB64 = typeof obj.content === 'string' ? obj.content.replace(/\s+/g, '') : '';
+            if (!rawB64 && sha) rawB64 = await pullBlobBySha(sha);
+            if (!rawB64) throw new Error('云端同步文件返回空内容，已中止写入以防覆盖远端记录');
+            try {
+              remote = JSON.parse(fromBase64Utf8(rawB64));
+            } catch {
+              throw new Error('云端同步 JSON 内容损坏（Base64/JSON 解析失败），已中止同步以保护数据');
+            }
+          } else {
+            remote = obj;
+            sha = extractShaFromEtag(getRes);
+          }
+          if (!remote || typeof remote !== 'object' || Array.isArray(remote)) {
+            throw new Error('云端同步根对象格式非法，已中止同步以保护数据');
+          }
+          pulledFresh = true;
+          // If raw+json response didn't expose ETag SHA (CORS) and we plan to PUT, fetch object metadata for SHA
+          if (!sha && !(pullOnly && !hasUnsyncedChanges())) {
+            const metaRes = await fetchWithTimeout(url, { headers: objHeaders, cache: 'no-store' });
+            if (metaRes.ok) {
+              const metaObj = await metaRes.json().catch(() => null);
+              if (metaObj && typeof metaObj.sha === 'string' && metaObj.sha.trim()) {
+                sha = metaObj.sha.trim();
+              }
+            }
+          }
         }
-        if (!rawB64) {
-          throw new Error('云端同步文件返回空内容，已中止写入以防覆盖远端记录');
+      } else if (getRes.status === 403) {
+        const fb = await fetchStateViaObjectAndBlob();
+        if (fb.exists) {
+          if (!fb.parsedRemote || typeof fb.parsedRemote !== 'object' || Array.isArray(fb.parsedRemote)) {
+            throw new Error('云端同步根对象格式非法，已中止同步以保护数据');
+          }
+          remote = fb.parsedRemote;
+          sha = fb.resolvedSha;
+          pulledFresh = true;
         }
-        let parsedRemote;
-        try {
-          parsedRemote = JSON.parse(fromBase64Utf8(rawB64));
-        } catch {
-          throw new Error('云端同步 JSON 内容损坏（Base64/JSON 解析失败），已中止同步以保护数据');
-        }
-        if (!parsedRemote || typeof parsedRemote !== 'object' || Array.isArray(parsedRemote)) {
-          throw new Error('云端同步根对象格式非法，已中止同步以保护数据');
-        }
-        remote = parsedRemote;
-        pulledFresh = true;
       } else if (getRes.status !== 404) {
         const e = new Error(
           getRes.status === 401 ? 'GitHub Token 已失效（HTTP 401），请到「学情与同步」更新 PAT'
-          : getRes.status === 403 ? 'GitHub 权限不足或触发限流（HTTP 403），请检查 Token 的 Contents 读写权限'
           : getRes.status === 429 ? 'GitHub API 触发限流（HTTP 429），请稍后重试'
           : `拉取失败（HTTP ${getRes.status}），请检查仓库名和 Token 权限`
         );
@@ -1467,7 +1890,7 @@
         throw e;
       }
 
-      const localBundle = {
+      const rawBundle = {
         syncVersion: 1,
         updatedAt: Date.now(),
         devices: { [currentDeviceId()]: Date.now() },
@@ -1475,14 +1898,29 @@
         vocab: state.vocab,
         reading: state.reading,
         listening: state.listening,
+        studyHub: state.studyHub,
         suspectedDuplicates: Array.isArray(state.suspectedDuplicates) ? state.suspectedDuplicates : [],
         ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}),
       };
-      const merged = SyncModel.mergeBundles(localBundle, remote);
+      const localBundle = typeof SyncModel.exportState === 'function' ? SyncModel.exportState(rawBundle) : rawBundle;
+      const mergeFn = typeof SyncModel.mergeStates === 'function' ? SyncModel.mergeStates : SyncModel.mergeBundles;
+      const merged = mergeFn(localBundle, remote);
       state.profile = merged.profile;
-      state.vocab = Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [], earlyReviewPrefs: {} }, merged.vocab || {});
+      state.vocab = Object.assign({
+        cards: {},
+        days: {},
+        events: [],
+        personal: [],
+        collectedQueue: [],
+        earlyReviewPrefs: {},
+        senseEvidence: {},
+        verifyQueue: {},
+        microDrillEvents: [],
+        undoneEventIds: [],
+      }, merged.vocab || {});
       state.reading = Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, merged.reading);
       state.listening = Object.assign({ attempts: [] }, merged.listening);
+      state.studyHub = Object.assign({ taskProgress: {}, taskEvents: [], drafts: {} }, merged.studyHub || {});
       state.suspectedDuplicates = Array.isArray(merged.suspectedDuplicates) ? merged.suspectedDuplicates : [];
       state.examLiveBrief = merged.examLiveBrief || null;
       saveState();
@@ -1497,7 +1935,7 @@
         saveGh();
       } else {
         const putBody = {
-          message: auto ? 'auto-sync from reading & listening studio' : 'sync from Huawei tablet reading studio',
+          message: auto ? 'auto-sync from reading & listening studio' : 'sync from tablet reading studio',
           content: toBase64Utf8(JSON.stringify(merged)),
         };
         if (sha) putBody.sha = sha;
@@ -1533,17 +1971,25 @@
         authWarnShown = false;
         saveGh();
         const cardCount = Object.keys(state.vocab.cards || {}).length;
+        const senseCnt = Object.keys(state.vocab.senseEvidence || {}).length;
         if (!silent) {
-          toast(`GitHub 双向同步成功 · 词卡 ${cardCount} 条 · 阅读 ${state.reading.attempts.length} 篇 · 听力 ${state.listening.attempts.length} 段`);
+          toast(`GitHub 双向同步成功 · 词卡 ${cardCount} · 语境义项 ${senseCnt} · 阅读 ${state.reading.attempts.length} 篇`);
         }
+      }
+      // Pull private course index opportunistically if present on the authorized private repo
+      if (!opts.skipPrivateIndex) {
+        pullPrivateCourseIndex({ silent: true, repo, token, apiBase }).catch(() => {});
       }
     } catch (err) {
       const code = err?.httpStatus;
       const isTimeout = err?.name === 'AbortError';
       const isAuthOrLimit = code === 401 || code === 403 || code === 429;
+      const isFileCors = isFileProtocol() && (err instanceof TypeError || /failed to fetch/i.test(String(err?.message || '')));
       const msg = isTimeout
         ? 'GitHub 同步请求超时，本地记录已安全保留，请稍后重试'
-        : (err?.message || 'GitHub 同步失败，本地记录已安全保留，请检查网络');
+        : isFileCors
+          ? 'file:// 离线单文件模式下浏览器拦截了跨域同步（Origin: null）；请使用下方「导出/导入本地备份 JSON」或切换 https:// PWA 版'
+          : (err?.message || 'GitHub 同步失败，本地记录已安全保留，请检查网络');
       syncLastErrorMsg = msg;
       if (isAuthOrLimit) {
         syncAuthErrorMsg = msg;
@@ -1560,10 +2006,15 @@
         updateBadges();
         const ae = document.activeElement;
         const isEditingField = Boolean(
-          ae && mainEl.contains(ae) &&
+          ae && (mainEl.contains(ae) || document.getElementById('hub-right-drawer')?.contains(ae)) &&
           /^(INPUT|TEXTAREA|SELECT)$/i.test(ae.tagName) &&
           ae.type !== 'range' && ae.type !== 'checkbox' && ae.type !== 'radio'
         );
+        if (!isEditingField) {
+          renderContextDrawerPanel();
+        } else if (document.getElementById('drawer-panel-context')?.contains(ae)) {
+          refreshContextConflictSlotInPlace();
+        }
         if (!silent) {
           renderKeepScroll();
         } else if (view === 'studio' || view === 'listening') {
@@ -3085,11 +3536,11 @@
     const step5Done = Boolean(prog.synced || (ghConfig.lastSyncAt && attempt && ghConfig.lastSyncAt >= attempt.submittedAt));
 
     const states = [
-      { id: 1, label: '① 闭卷限时', done: step1Done },
-      { id: 2, label: '② 定位错因', done: step2Done },
-      { id: 3, label: '③ 译文/精读卡', done: step3Done },
-      { id: 4, label: '④ 收词划短语', done: step4Done },
-      { id: 5, label: '⑤ 同步手机', done: step5Done },
+      { id: 1, label: '① 闭卷', done: step1Done },
+      { id: 2, label: '② 错因', done: step2Done },
+      { id: 3, label: '③ 精读', done: step3Done },
+      { id: 4, label: '④ 收词', done: step4Done },
+      { id: 5, label: '⑤ 同步', done: step5Done },
     ];
     let foundNow = false;
     const stepsHtml = states.map((s, idx) => {
@@ -3105,13 +3556,13 @@
            <button type="button" class="em-mode-btn ${mode === 'independent_test' ? 'active' : ''}" id="btn-mode-independent" data-exam-mode="independent_test" aria-pressed="${mode === 'independent_test'}">📝 独立检测</button>
            <button type="button" class="em-mode-btn study-btn ${mode === 'study' ? 'active' : ''}" id="btn-mode-study" data-exam-mode="study" aria-pressed="${mode === 'study'}">📖 学习模式</button>
          </div>`
-      : `<span class="origin-badge official">✓ 查词、译文与精读已解锁（${attempt.examMode === 'study' ? '学习模式' : '独立检测'}）</span>`;
+      : `<span class="origin-badge official">✓ 已解锁（${attempt.examMode === 'study' ? '学习模式' : '独立检测'}）</span>`;
 
     return `<div class="sop-bar" data-tour="sop">
       <div class="sop-steps">${stepsHtml}</div>
       <div class="sop-tools">
         ${lockHtml}
-        <button type="button" class="ghost-sm" id="btn-grammar-studio">📖 时态语态速查</button>
+        <button type="button" class="ghost-sm" id="btn-grammar-studio" data-closed-book-hide="1">📖 语法速查</button>
       </div>
     </div>`;
   }
@@ -3128,17 +3579,24 @@
       : `用时 ${minUsed} 分钟（超建议 ${limit} 分钟 ${minUsed - limit} 分钟，下篇注意先扫题干定位）`;
     const pct = attempt.total ? Math.round((attempt.score / attempt.total) * 100) : 0;
 
+    const missedCount = Math.max(0, Number(attempt.total || 0) - Number(attempt.score || 0));
+    const focusQList = [...wrongItems, ...hesItems].map(x => `Q${x.no}`).join('、');
+    const wrongQList = wrongItems.map(x => `Q${x.no}`).join('、');
     let diagTitle = '';
     let diagMsg = '';
-    if (pct === 100 && !hesItems.length) {
+    if (pct === 100 && !hesItems.length && missedCount === 0) {
       diagTitle = `🎉 全对 ${attempt.score}/${attempt.total} · ${paceNote}`;
       diagMsg = '定位与理解都很稳！别跳过精读：花 5 分钟扫一遍下方核心长难句与高频同义替换，挑 2–3 个高级表达收进写作语料即可进入下一篇。';
     } else if (pct >= 80) {
       diagTitle = `✓ 稳健 ${attempt.score}/${attempt.total} · ${paceNote}`;
-      diagMsg = `重点收口 ${[...wrongItems, ...hesItems].map(x => `Q${x.no}`).join('、')}${weakTypes.length ? `（薄弱题型：${weakTypes.join('、')}）` : ''}——先点下方按钮跳看原文证据段，看清干扰项是怎么偷换概念的。`;
+      diagMsg = focusQList
+        ? `重点收口 ${focusQList}${weakTypes.length ? `（薄弱题型：${weakTypes.join('、')}）` : ''}——先点下方按钮跳看原文证据段，看清干扰项是怎么偷换概念的。`
+        : `本篇有 ${missedCount} 题失分，请对照下方逐题解析与原文证据段核对错因，再收词进入下一篇。`;
     } else {
       diagTitle = `🛠️ 本篇暴露缺口（${attempt.score}/${attempt.total}）· ${paceNote}`;
-      diagMsg = `错在 ${wrongItems.map(x => `Q${x.no}`).join('、')}${weakTypes.length ? `（集中于：${weakTypes.join('、')}）` : ''}。先别急着刷下一篇！按下面 4 步把这篇的长难句主干、同义替换和挡路生词彻底吃透，顶得上盲刷 5 篇！`;
+      diagMsg = wrongQList
+        ? `错在 ${wrongQList}${weakTypes.length ? `（集中于：${weakTypes.join('、')}）` : ''}。先别急着刷下一篇！按下面 4 步把这篇的长难句主干、同义替换和挡路生词彻底吃透，顶得上盲刷 5 篇！`
+        : `本篇共失分 ${missedCount} 题。先别急着刷下一篇，按下面 4 步逐题核对原文证据段、长难句与拦路生词。`;
     }
 
     const prog = sopProgress[p.id] || {};
@@ -3208,7 +3666,7 @@
               <span class="cs-num">1</span>
               <div class="cs-body">
                 <b>回看错题 / 犹豫题证据段，并打错因标签</b>
-                <span>${wrongItems.length || hesItems.length ? `在下方给 ${[...wrongItems, ...hesItems].map(x => `Q${x.no}`).join('、')} 点选错因，自动同步到「错题本」与弱项统计` : '全对稳过，快速确认各题定位即可'}</span>
+                <span>${focusQList ? `在下方给 ${focusQList} 点选错因，自动同步到「错题本」与弱项统计` : (missedCount > 0 ? `本篇有 ${missedCount} 题失分，对照下方解析与原文证据段核对错因` : '全对稳过，快速确认各题定位即可')}</span>
               </div>
             </div>
             <div class="coach-step ${step2Done ? 'done' : ''}">
@@ -3481,32 +3939,36 @@
     return `<div class="studio-shell">
       ${renderSetRibbon()}
       ${renderSopBar(p, attempt)}
-      <div class="studio-wrap">
+      <div class="studio-split-tabs" role="tablist" aria-label="半屏原文与题目切换">
+        <button type="button" class="studio-split-btn ${studioSplitPane === 'article' ? 'active' : ''}" data-studio-split="article" aria-selected="${studioSplitPane === 'article'}">📖 原文精读</button>
+        <button type="button" class="studio-split-btn ${studioSplitPane === 'questions' ? 'active' : ''}" data-studio-split="questions" aria-selected="${studioSplitPane === 'questions'}">📝 题目作答 (${attempt ? `${attempt.score}/${attempt.total}` : `${answeredCnt}/${p.questions.length}`})</button>
+      </div>
+      <div class="studio-wrap" data-split-pane="${esc(studioSplitPane)}">
         <section class="pane-left ${highlightMode ? 'hl-mode' : ''} ${evidenceTargetQ != null ? 'ev-pick-mode' : ''}" data-tour="article">
           <div class="pane-bar">
             <div class="pane-bar-group">
               <button type="button" class="ghost-sm" data-view-jump="library">← 题库</button>
-              <span class="tier tier-${p.difficulty}">${TIER_META[p.difficulty]?.name || p.difficulty}</span>
-              ${canShowIntensive ? `<button type="button" class="intensive-toggle-btn ${intensiveActive ? 'active' : ''}" id="btn-toggle-intensive">${intensiveActive ? '📖 逐句精读模式（已开启）' : '📖 逐句精读模式（已解锁）'}</button>` : ''}
-              ${attempt && !intensiveActive ? `<button type="button" class="ghost-sm ${showTranslations ? 'active' : ''}" id="btn-toggle-trans">${showTranslations ? '隐藏译文' : '逐段译文'}</button>` : ''}
-              ${attempt && p.studyPack ? `<button type="button" class="ghost-sm ${showStudyPack ? 'active' : ''}" id="btn-toggle-study">${showStudyPack ? '收起精读卡' : '精读卡（长难句/替换）'}</button>` : ''}
+              <span class="tier tier-${p.difficulty}">${esc(p.difficulty)}</span>
+              ${canShowIntensive ? `<button type="button" class="intensive-toggle-btn ${intensiveActive ? 'active' : ''}" id="btn-toggle-intensive">${intensiveActive ? '📖 逐句精读·开' : '📖 逐句精读'}</button>` : ''}
+              ${attempt && !intensiveActive ? `<button type="button" class="ghost-sm ${showTranslations ? 'active' : ''}" id="btn-toggle-trans">${showTranslations ? '隐译文' : '译文'}</button>` : ''}
+              ${attempt && p.studyPack ? `<button type="button" class="ghost-sm ${showStudyPack ? 'active' : ''}" id="btn-toggle-study">${showStudyPack ? '收精读卡' : '精读卡'}</button>` : ''}
             </div>
             <div class="pane-bar-group">
-              <button type="button" class="ghost-sm ${!highlightMode ? 'active' : ''}" id="mode-lookup">${independentPre ? '阅读/标证据' : '点词/划短语'}</button>
-              <button type="button" class="ghost-sm ${highlightMode ? 'active' : ''}" id="mode-hl">标亮/段意</button>
+              <button type="button" class="ghost-sm ${!highlightMode ? 'active' : ''}" id="mode-lookup">${independentPre ? '标证据' : '点词'}</button>
+              <button type="button" class="ghost-sm ${highlightMode ? 'active' : ''}" id="mode-hl">标亮</button>
+              ${!independentPre ? `<button type="button" class="ghost-sm" id="btn-studio-context-practice" data-closed-book-hide="1">🧠 语境</button>` : ''}
               <button type="button" class="ghost-sm" id="font-dec">A-</button>
               <button type="button" class="ghost-sm" id="font-inc">A+</button>
-              <button type="button" class="ghost-sm" data-view-jump="vocab">管理生词 (${qCnt})</button>
+              <button type="button" class="ghost-sm" data-view-jump="vocab">生词(${qCnt})</button>
             </div>
           </div>
           <div class="article-scroll">
             ${evPickBannerHtml}
             <h2 class="article-title">${esc(p.title)}</h2>
-            <div class="article-meta">
+            <div class="article-meta" title="${esc(metaHint)}">
               <span>${esc(p.sourceLabel)}</span>
-              <span>约 ${p.wordCount || 360} 词</span>
-              <span>建议 ${p.timeLimitMin} 分钟</span>
-              <span>${esc(metaHint)}</span>
+              <span>· 约 ${p.wordCount || 360} 词 · 建议 ${p.timeLimitMin}m</span>
+              <span>· ${esc(attempt ? '点词查义 / 划词收短语' : (mode === 'independent_test' ? '独立检测（交卷解锁）' : '学习模式'))}</span>
             </div>
             ${attempt && showStudyPack ? renderStudyPackHtml(p, collected) : ''}
             ${parasHtml}
@@ -3962,18 +4424,41 @@
             <div class="field-row"><label for="gh-token">Fine-grained PAT（仅授单仓 Contents 读写）</label><input id="gh-token" type="password" value="${esc(ghConfig.token)}" placeholder="github_pat_..."></div>
           </div>
           <div class="btn-row">
-            <button type="button" class="solid-sm" id="btn-gh-save-sync" ${syncing ? 'disabled' : ''}>${syncing ? '正在同步…' : '保存并双向同步'}</button>
+            <button type="button" class="solid-sm" id="btn-gh-save-sync" ${syncing ? 'disabled' : ''}>${syncing ? '正在同步…' : '保存并手动双向同步'}</button>
+            <button type="button" class="ghost-sm" id="btn-gh-pull-private-idx" ${privateIndexSyncing ? 'disabled' : ''}>${privateIndexSyncing ? '拉取中…' : '🔄 拉取/重试私有课表'}</button>
             <button type="button" class="ghost-sm" id="btn-export-local">导出本地备份 JSON</button>
             <button type="button" class="ghost-sm" id="btn-import-local">导入合并 JSON</button>
           </div>
+          <label class="chk-row" style="margin-top:8px;font-size:12.5px">
+            <input type="checkbox" id="chk-auto-sync" ${devicePrefs.autoSync ? 'checked' : ''}>
+            <span>允许交卷/收词后自动静默推送（仅存本机；默认关闭以便明确显示「本机待同步」并手动控制）</span>
+          </label>
+          ${(() => {
+            const pMeta = window.StudyHubModel?.getIndexSyncMeta
+              ? window.StudyHubModel.getIndexSyncMeta(getPrivateIndexMeta(), window.TodayCourseView?.getValidatedIndex?.())
+              : { planVersion: '未知', lastSyncedLabel: '未知', statusLabel: '未知（尚未同步私有课表）', offlineCached: false };
+            return `<div class="offline-honest-note" id="ana-private-idx-meta" style="margin-top:8px">
+              <strong>私有课表状态：</strong>${esc(pMeta.statusLabel)} · 版本 <b>${esc(pMeta.planVersion)}</b> · 上次同步 <b>${esc(pMeta.lastSyncedLabel)}</b>${pMeta.offlineCached ? ' · 离线缓存可用' : ''}
+            </div>`;
+          })()}
           ${syncAuthErrorMsg ? `<p class="sync-auth-alert" id="sync-auth-alert">⚠️ ${esc(syncAuthErrorMsg)}</p>` : ''}
           ${syncLastErrorMsg && syncLastErrorMsg !== syncAuthErrorMsg ? `<p class="sync-auth-alert" id="sync-error-alert">⚠️ ${esc(syncLastErrorMsg)}</p>` : ''}
           <p class="sync-auto-hint ${unsynced ? 'dirty' : ''}">
-            ${unsynced ? '● 检测到本地未同步改动（配置好 Token 且联网时，交卷/收词后约 5.5 秒自动静默推送）。' : '✓ 已启用安全自动同步：打开页面自动静默拉取，交卷或收词后 5.5 秒防抖自动推送。'}
+            ${unsynced ? '● 本机待同步：检测到本地尚未推送的新记录，点「保存并手动双向同步」或顶部「本机待同步」立即合并上传。' : '✓ 本地状态与上次同步一致；跨端合并按稳定 eventId 幂等去重，离线双端草稿冲突双向保留。'}
           </p>
+          ${isFileProtocol() ? `<div class="file-honest-box" id="file-honest-box">
+            <strong>📦 离线单文件模式（file://）与 https:// PWA 能力边界说明：</strong>
+            <ul>
+              <li><strong>100% 纯离线可用：</strong>内置全部真题与逐句精读、7,417 词典、划词收词、演草板、公共课表与本地 JSON 导出/导入。</li>
+              <li><strong>与 https:// PWA 差异：</strong>file:// 无 Service Worker 自动更新、跳过 OTA 版本检查，且不同文件名/路径的 localStorage 相互隔离（升级单文件版本前请先点「导出本地备份 JSON」）。</li>
+              <li><strong>云端同步提示：</strong>部分平板浏览器（如鸿蒙严格策略）在 file:// 的 Origin: null 下可能拦截直连 GitHub API；如遇拦截，请用「导出/导入本地备份 JSON」互通，或直接打开 https://newhack-cpu.github.io/reading-studio/ PWA 版。</li>
+            </ul>
+          </div>` : ''}
           <div class="offline-honest-note" style="margin-top:10px">${esc(OFFLINE_HONEST_NOTE)}</div>
         </section>
       </div>
+
+      ${renderVocabFourGradeAnalyticsSection()}
 
       ${(() => {
         const apkVer = String(apkMeta.versionName || DEFAULT_APK_META.versionName).replace(/^v/i, '');
@@ -4150,23 +4635,1743 @@
     }
   }
 
+  // ==================== v25.0: ADAPTIVE 3-PANE HUB, RIGHT DRAWER, IN-ARTICLE CONTEXT & FAST VOCAB ====================
+  function computeLayoutTier() {
+    const w = window.innerWidth || 1280;
+    if (w >= 1024) return 'wide';
+    if (w >= 768) return 'portrait';
+    if (w >= 520) return 'split';
+    return 'narrow';
+  }
+
+  const LOCKED_TASK_VIEWS = new Set(['fastvocab', 'library', 'lab', 'mistakes', 'vocab']);
+
+  function isTaskClosedBookLocked() {
+    return Boolean(window.TodayCourseView?.isClosedBookLocked?.());
+  }
+
+  function railWidthPxForPreset(preset) {
+    const isCompactWide = (window.innerWidth || 1280) <= 1440;
+    if (isCompactWide) {
+      if (preset === 'narrow') return 248;
+      if (preset === 'wide') return 304;
+      return 276;
+    }
+    if (preset === 'narrow') return 270;
+    if (preset === 'wide') return 368;
+    return 308;
+  }
+
+  function applyWorkspaceLayout(opts = {}) {
+    const ws = document.getElementById('hub-workspace');
+    const rightEl = document.getElementById('hub-right-drawer');
+    const backdrop = document.getElementById('hub-backdrop');
+    const leftBtn = document.getElementById('btn-toggle-left-rail');
+    const rightBtn = document.getElementById('btn-toggle-right-drawer');
+    if (!ws) return;
+
+    const tier = computeLayoutTier();
+    const prevTier = lastLayoutTier;
+    const isWide = tier === 'wide';
+    const isCompactWide = isWide && (window.innerWidth || 1280) <= 1440;
+
+    // When transitioning from wide -> narrower (portrait / half-screen split / phone), auto-collapse overlays cleanly!
+    if (prevTier === 'wide' && !isWide && !opts.preserveOverlay) {
+      mobileLeftOverlayOpen = false;
+      mobileRightOverlayOpen = false;
+    }
+    lastLayoutTier = tier;
+
+    const rightOpen = isWide ? Boolean(devicePrefs.rightDrawerOpen) : Boolean(mobileRightOverlayOpen);
+    let leftOpen = isWide ? Boolean(devicePrefs.leftRailOpen) : Boolean(mobileLeftOverlayOpen);
+
+    // P1-1: On Today Hub main tab, auto-hide redundant left timeline rail so Today's timeline is NEVER duplicated side-by-side!
+    if (isWide && view === 'today') {
+      leftOpen = false;
+    }
+    // P0-3: On <=1440px wide viewports (including 1280x800), left rail and right drawer are mutually exclusive so Studio NEVER crushes into 4 columns!
+    if (isCompactWide && rightOpen) {
+      leftOpen = false;
+    }
+
+    ws.dataset.layoutTier = tier;
+    ws.dataset.view = view;
+    ws.dataset.leftOpen = leftOpen ? '1' : '0';
+    ws.dataset.rightOpen = rightOpen ? '1' : '0';
+    document.documentElement.style.setProperty('--rail-width', `${railWidthPxForPreset(devicePrefs.railWidthPreset)}px`);
+
+    if (rightEl) rightEl.hidden = !rightOpen;
+    if (backdrop) backdrop.hidden = isWide || (!leftOpen && !rightOpen);
+    if (leftBtn) {
+      leftBtn.setAttribute('aria-expanded', String(leftOpen));
+      leftBtn.title = (isWide && view === 'today')
+        ? '当前已在「今日学习」主时间轴视图（切至精读等页签时可展开左侧栏）'
+        : '展开 / 收起今日时间轴侧栏';
+    }
+    if (rightBtn) rightBtn.setAttribute('aria-expanded', String(rightOpen));
+
+    if (rightOpen && devicePrefs.rightDrawerTab === 'scratchpad') {
+      requestAnimationFrame(() => redrawScratchpad());
+    }
+  }
+
+  function toggleLeftRail(forceVal = null) {
+    const isWide = computeLayoutTier() === 'wide';
+    const isCompactWide = isWide && (window.innerWidth || 1280) <= 1440;
+    if (isWide && view === 'today' && forceVal !== false) {
+      toast('当前已在「今日学习」主时间轴视图，切至精读/题库等页签时左侧时间轴会自动展示');
+      applyWorkspaceLayout({ preserveOverlay: true });
+      return;
+    }
+    if (isWide) {
+      devicePrefs.leftRailOpen = forceVal === null ? !devicePrefs.leftRailOpen : Boolean(forceVal);
+      if (isCompactWide && devicePrefs.leftRailOpen && devicePrefs.rightDrawerOpen) {
+        devicePrefs.rightDrawerOpen = false;
+      }
+      saveDevicePrefs();
+    } else {
+      mobileLeftOverlayOpen = forceVal === null ? !mobileLeftOverlayOpen : Boolean(forceVal);
+      if (mobileLeftOverlayOpen) mobileRightOverlayOpen = false;
+    }
+    refreshLeftRail();
+    applyWorkspaceLayout({ preserveOverlay: true });
+  }
+
+  function setRightDrawerTab(tab, opts = {}) {
+    const locked = isClosedBookLockedNow();
+    let targetTab = ['context', 'scratchpad', 'nuance', 'studynote'].includes(tab) ? tab : 'context';
+    if (locked && (targetTab === 'nuance' || targetTab === 'context')) {
+      if (!opts.silent) toast('🔒 闭卷锁定期间已隐藏词义辨析与语境提示侧栏');
+      targetTab = 'scratchpad';
+    }
+    devicePrefs.rightDrawerTab = targetTab;
+    saveDevicePrefs();
+    document.querySelectorAll('.drawer-tab').forEach(b => {
+      const t = b.dataset.drawerTab;
+      const hiddenByLock = locked && (t === 'context' || t === 'nuance');
+      b.hidden = hiddenByLock;
+      const on = t === targetTab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    document.querySelectorAll('#hub-drawer-body > .drawer-panel').forEach(p => {
+      const hiddenByLock = locked && (p.dataset.panel === 'context' || p.dataset.panel === 'nuance');
+      p.hidden = hiddenByLock || p.dataset.panel !== targetTab;
+    });
+    if (targetTab === 'context') renderContextDrawerPanel();
+    else if (targetTab === 'nuance') renderNuanceDrawerPanel();
+    else if (targetTab === 'studynote') renderStudyNoteDrawerPanel();
+    else if (targetTab === 'scratchpad') requestAnimationFrame(() => redrawScratchpad());
+  }
+
+  function openRightDrawer(tab = null) {
+    const isWide = computeLayoutTier() === 'wide';
+    const isCompactWide = isWide && (window.innerWidth || 1280) <= 1440;
+    if (tab) setRightDrawerTab(tab);
+    else setRightDrawerTab(devicePrefs.rightDrawerTab || 'context');
+    if (isWide) {
+      devicePrefs.rightDrawerOpen = true;
+      if (isCompactWide) {
+        // Smart-docked mutual exclusion on <=1440px (e.g. 1280x800): collapse left rail when drawer opens
+        devicePrefs.leftRailOpen = false;
+      }
+      saveDevicePrefs();
+    } else {
+      mobileRightOverlayOpen = true;
+      mobileLeftOverlayOpen = false;
+    }
+    applyWorkspaceLayout({ preserveOverlay: true });
+  }
+
+  function closeRightDrawer() {
+    const isWide = computeLayoutTier() === 'wide';
+    if (isWide) {
+      devicePrefs.rightDrawerOpen = false;
+      saveDevicePrefs();
+    } else {
+      mobileRightOverlayOpen = false;
+    }
+    applyWorkspaceLayout({ preserveOverlay: true });
+  }
+
+  function toggleRightDrawer() {
+    const isWide = computeLayoutTier() === 'wide';
+    const isOpen = isWide ? Boolean(devicePrefs.rightDrawerOpen) : Boolean(mobileRightOverlayOpen);
+    if (isOpen) closeRightDrawer();
+    else openRightDrawer();
+  }
+
+  function refreshLeftRail() {
+    const body = document.getElementById('hub-left-rail-body');
+    if (!body || !window.TodayCourseView?.renderLeftRail) return;
+    const prevScroll = body.scrollTop || 0;
+    body.innerHTML = window.TodayCourseView.renderLeftRail();
+    body.scrollTop = prevScroll;
+  }
+
+  function closeTopToolsMenu() {
+    const menu = document.getElementById('top-tools-menu');
+    const btn = document.getElementById('btn-top-tools');
+    if (menu) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function applyClosedBookLockdown() {
+    const taskLocked = isTaskClosedBookLocked();
+    const locked = isClosedBookLockedNow();
+    document.body.classList.toggle('closed-book-lockdown', locked);
+    document.body.classList.toggle('closed-book-task-lockdown', taskLocked);
+    const pill = document.getElementById('closed-book-pill');
+    if (pill) {
+      pill.hidden = !locked;
+      const activeTask = window.TodayCourseView?.getActiveClosedBookTask?.();
+      pill.title = activeTask?.title
+        ? `当前处于闭卷锁定：${activeTask.title}（已锁定词卡/题库/实验/语法与提示抽屉，点击返回今日任务或解除）`
+        : '闭卷防泄底锁定中（已自动隐藏提示、查词与解析抽屉）';
+    }
+    // Lock/disable spoiler top nav tabs during closed-book task lockdown
+    document.querySelectorAll('.top-tab').forEach(b => {
+      const v = b.dataset.view || '';
+      const lockTab = taskLocked && LOCKED_TASK_VIEWS.has(v);
+      b.disabled = lockTab;
+      b.classList.toggle('cb-locked', lockTab);
+      b.setAttribute('aria-disabled', String(lockTab));
+    });
+    // Lock/disable spoiler topbar actions (语法 / 工具 / 图文陪练 / 写作语料 / 返回背单词)
+    for (const id of ['btn-grammar-top', 'btn-top-tools', 'btn-live-coach-top', 'btn-essay-top']) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.disabled = locked;
+        el.classList.toggle('cb-locked', locked);
+        el.setAttribute('aria-disabled', String(locked));
+      }
+    }
+    const retVocabEl = document.getElementById('btn-return-vocab');
+    if (retVocabEl) {
+      retVocabEl.disabled = taskLocked;
+      retVocabEl.classList.toggle('cb-locked', taskLocked);
+      retVocabEl.setAttribute('aria-disabled', String(taskLocked));
+    }
+
+    document.querySelectorAll('.drawer-tab[data-drawer-tab="context"], .drawer-tab[data-drawer-tab="nuance"]').forEach(b => {
+      b.hidden = locked;
+    });
+    if (locked) {
+      closeTopToolsMenu();
+      closeAndClearWordPop();
+      hideSelBar();
+      const ctxPanel = document.getElementById('drawer-panel-context');
+      if (ctxPanel) {
+        ctxPanel.hidden = true;
+        ctxPanel.innerHTML = '<div class="ctx-card spoiler-shield">🔒 闭卷锁定期间已隐藏语境迁移与解析抽屉，交卷或解除闭卷后恢复。</div>';
+      }
+      const nuancePanel = document.getElementById('drawer-panel-nuance');
+      if (nuancePanel) {
+        nuancePanel.hidden = true;
+        nuancePanel.innerHTML = '<div class="ctx-card spoiler-shield">🔒 闭卷锁定期间已隐藏词义辨析与折叠释义，交卷或解除闭卷后恢复。</div>';
+      }
+      const wasSpoilerTab = devicePrefs.rightDrawerTab === 'context' || devicePrefs.rightDrawerTab === 'nuance';
+      if (wasSpoilerTab || taskLocked) {
+        const isWide = computeLayoutTier() === 'wide';
+        const drawerWasOpen = isWide ? Boolean(devicePrefs.rightDrawerOpen) : Boolean(mobileRightOverlayOpen);
+        if (wasSpoilerTab) setRightDrawerTab('scratchpad', { silent: true });
+        if (drawerWasOpen) closeRightDrawer();
+      }
+      if (taskLocked && LOCKED_TASK_VIEWS.has(view)) {
+        view = 'today';
+        document.querySelectorAll('.top-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === 'today')));
+        if (window.TodayCourseView) mainEl.innerHTML = window.TodayCourseView.render();
+        applyWorkspaceLayout({ preserveOverlay: true });
+      }
+    }
+  }
+
+  // ---- Article Paragraph Scroll Anchor Preservation (Survives Rotation & Half-Screen Split!) ----
+  function captureArticleScrollAnchor() {
+    const container = mainEl.querySelector('.article-scroll');
+    if (!container || view !== 'studio' || !currentPassageId) return articleScrollAnchor;
+    const cRect = container.getBoundingClientRect();
+    const paras = container.querySelectorAll('.para[data-para]');
+    let bestPara = 1;
+    let bestOffset = 0;
+    for (const pEl of paras) {
+      const r = pEl.getBoundingClientRect();
+      if (r.bottom >= cRect.top + 8) {
+        bestPara = Number(pEl.dataset.para || 1);
+        const h = Math.max(1, r.height);
+        bestOffset = Math.max(0, Math.min(1, (cRect.top - r.top) / h));
+        break;
+      }
+    }
+    articleScrollAnchor = {
+      passageId: currentPassageId,
+      paraNo: bestPara,
+      offsetRatio: Math.round(bestOffset * 1000) / 1000,
+    };
+    return articleScrollAnchor;
+  }
+
+  function restoreArticleScrollAnchor(anchor = articleScrollAnchor) {
+    if (!anchor || view !== 'studio' || !currentPassageId) return;
+    if (anchor.passageId && anchor.passageId !== currentPassageId) return;
+    const container = mainEl.querySelector('.article-scroll');
+    const target = document.getElementById(`para-${anchor.paraNo}`);
+    if (!container || !target) return;
+    const targetTop = target.offsetTop + Math.round((anchor.offsetRatio || 0) * target.offsetHeight);
+    if (container.scrollHeight > container.clientHeight + 20) {
+      container.scrollTop = Math.max(0, targetTop - 16);
+    } else {
+      target.scrollIntoView({ block: 'start', inline: 'nearest' });
+    }
+  }
+
+  function bindStudioScrollAnchorTracker() {
+    const container = mainEl.querySelector('.article-scroll');
+    if (!container || container.dataset.anchorBound === '1') return;
+    container.dataset.anchorBound = '1';
+    let rafId = 0;
+    container.addEventListener('scroll', () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        captureArticleScrollAnchor();
+      });
+    }, { passive: true });
+  }
+
+  // ---- Vector Scratchpad (Device-Local, Preserved Across Rotation & Split-Screen Resize) ----
+  function saveScratchpadStrokes() {
+    try { localStorage.setItem(SCRATCHPAD_KEY, JSON.stringify(scratchpadStrokes.slice(-200))); } catch {}
+  }
+
+  function redrawScratchpad() {
+    const canvas = document.getElementById('spad-canvas');
+    const wrap = document.getElementById('spad-canvas-wrap');
+    if (!canvas || !wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    const w = Math.max(120, Math.floor(rect.width));
+    const h = Math.max(220, Math.floor(rect.height));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const isDark = document.documentElement.dataset.theme === 'dark';
+
+    for (const stroke of scratchpadStrokes) {
+      const pts = stroke?.points || [];
+      if (pts.length < 2) continue;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (stroke.tool === 'eraser') {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.lineWidth = 16;
+        ctx.strokeStyle = 'rgba(0,0,0,1)';
+      } else if (stroke.tool === 'marker') {
+        ctx.lineWidth = 12;
+        ctx.strokeStyle = isDark ? 'rgba(223, 189, 127, 0.35)' : 'rgba(235, 194, 82, 0.42)';
+      } else {
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = isDark ? '#e7eee9' : '#1e2a24';
+      }
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x * w, pts[0].y * h);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x * w, pts[i].y * h);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    const stEl = document.getElementById('spad-status');
+    if (stEl) {
+      stEl.textContent = `当前已保留 ${scratchpadStrokes.length} 笔演草 · 旋转屏幕与分屏自动保留笔迹（仅存本机）`;
+    }
+  }
+
+  function initScratchpad() {
+    const canvas = document.getElementById('spad-canvas');
+    if (!canvas || canvas.dataset.bound === '1') return;
+    canvas.dataset.bound = '1';
+
+    const relPt = e => {
+      const r = canvas.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))),
+        y: Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height))),
+      };
+    };
+
+    canvas.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      canvas.setPointerCapture?.(e.pointerId);
+      scratchpadDrawing = true;
+      const pt = relPt(e);
+      scratchpadActiveStroke = { tool: scratchpadTool, points: [pt, { x: pt.x + 0.0005, y: pt.y + 0.0005 }] };
+      scratchpadStrokes.push(scratchpadActiveStroke);
+      redrawScratchpad();
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!scratchpadDrawing || !scratchpadActiveStroke) return;
+      e.preventDefault();
+      scratchpadActiveStroke.points.push(relPt(e));
+      redrawScratchpad();
+    });
+    const finishStroke = () => {
+      if (!scratchpadDrawing) return;
+      scratchpadDrawing = false;
+      scratchpadActiveStroke = null;
+      saveScratchpadStrokes();
+      redrawScratchpad();
+    };
+    canvas.addEventListener('pointerup', finishStroke);
+    canvas.addEventListener('pointercancel', finishStroke);
+
+    document.querySelectorAll('[data-spad-tool]').forEach(b => {
+      b.addEventListener('click', () => {
+        scratchpadTool = b.dataset.spadTool || 'pen';
+        document.querySelectorAll('[data-spad-tool]').forEach(x => x.classList.toggle('active', x.dataset.spadTool === scratchpadTool));
+      });
+    });
+    document.getElementById('btn-spad-undo')?.addEventListener('click', () => {
+      if (scratchpadStrokes.length) {
+        scratchpadStrokes.pop();
+        saveScratchpadStrokes();
+        redrawScratchpad();
+      }
+    });
+    document.getElementById('btn-spad-clear')?.addEventListener('click', () => {
+      scratchpadStrokes = [];
+      saveScratchpadStrokes();
+      redrawScratchpad();
+    });
+  }
+
+  // ---- In-Article Context-Sense Practice (Right Drawer Tab 1 — Real Clicked Word, ZERO Hijacking!) ----
+  function pickDynamicDefaultContextWord(passage = null) {
+    const p = passage || (currentPassageId ? passageById(currentPassageId) : null);
+    if (p) {
+      const spWord = p.studyPack?.keyVocab?.[0]?.word;
+      if (spWord) return { word: spWord, senseId: '', articleQuote: '' };
+      const intPack = intensiveFor(p.id);
+      if (intPack?.paragraphs) {
+        for (const pr of intPack.paragraphs) {
+          for (const s of (pr.sentences || [])) {
+            if (s.vocab?.[0]?.word) {
+              return { word: s.vocab[0].word, senseId: '', articleQuote: s.en || '' };
+            }
+          }
+        }
+      }
+      const fromPass = activeQueue().find(x => x.passageId === p.id && x.word);
+      if (fromPass) return { word: fromPass.word, senseId: '', articleQuote: fromPass.sentence || '' };
+      const bankHit = detectSenseBankWordFromText((p.paragraphs || []).join(' '));
+      if (bankHit) return { word: bankHit.word, senseId: bankHit.senseId || '', articleQuote: '' };
+    }
+    const vve = window.VocabVerifyEngine;
+    if (vve?.buildVerificationCohort) {
+      const cohort = vve.buildVerificationCohort({
+        cards: state.vocab.cards,
+        events: state.vocab.events,
+        senseEvidence: state.vocab.senseEvidence,
+        verifyQueue: state.vocab.verifyQueue,
+        wordLookup: id => resolveDeckWordObj(id),
+        nowMs: window.TodayCourseView?.getNowMs?.() ?? Date.now(),
+        maxDaily: 5,
+      });
+      const first = cohort?.items?.[0];
+      if (first) {
+        const wObj = resolveDeckWordObj(first.word || first.wordId);
+        const wStr = wObj?.word || (first.word && !/^\d+$/.test(String(first.word)) ? first.word : '');
+        if (wStr) return { word: wStr, senseId: first.senseId || '', articleQuote: '' };
+      }
+    }
+    const firstCollected = activeQueue()[0];
+    if (firstCollected?.word) {
+      return { word: firstCollected.word, senseId: '', articleQuote: firstCollected.sentence || '' };
+    }
+    const bankWords = vve?.listSenseBankWords ? vve.listSenseBankWords() : Object.keys(vve?.SENSE_BANK || {});
+    const fallbackWord = bankWords[0] || deckWords[0]?.word || 'address';
+    return { word: fallbackWord, senseId: '', articleQuote: '' };
+  }
+
+  function getContextDraftKey() {
+    const pid = ctxPractice.passageId || currentPassageId || 'hub';
+    const normW = SyncModel.normWord(ctxPractice.word || 'word');
+    const sid = ctxPractice.senseId || `${normW}:s1`;
+    return `ctx:${pid}:${sid}`;
+  }
+
+  function detectSenseBankWordFromText(rawText) {
+    const bank = window.VocabVerifyEngine?.SENSE_BANK || {};
+    const lower = String(rawText || '').toLowerCase();
+    if (!lower) return null;
+    for (const key of Object.keys(bank)) {
+      if (new RegExp(`\\b${key}(?:s|es|ed|ing)?\\b`, 'i').test(lower)) {
+        if (key === 'warrant' && /\b(?:search|arrest|judicial)\s+warrant\b/i.test(lower)) {
+          return { word: 'warrant', senseId: 'warrant:n:legal_doc' };
+        }
+        return { word: bank[key].word, senseId: bank[key].senses[0]?.senseId || null };
+      }
+    }
+    return null;
+  }
+
+  function matchExactClickedBankWord(rawClickedWord, quote = '') {
+    const bank = window.VocabVerifyEngine?.SENSE_BANK || {};
+    const clean = SyncModel.normWord(rawClickedWord).replace(/^[^a-z'\-]+|[^a-z'\-]+$/g, '');
+    if (!clean) return null;
+    const single = clean.split(/\s+/)[0];
+    const checkLemma = candidate => {
+      const k = SyncModel.normWord(candidate);
+      if (!k || !bank[k]) return null;
+      if (k === 'warrant' && /\b(?:search|arrest|judicial)\s+warrant\b/i.test(String(quote || ''))) {
+        return { word: 'warrant', senseId: 'warrant:n:legal_doc' };
+      }
+      return { word: bank[k].word, senseId: bank[k].senses[0]?.senseId || null };
+    };
+    const direct = checkLemma(single);
+    if (direct) return direct;
+    // Check verified inflectional forms of THIS exact word only (NEVER other words in quote!)
+    if (typeof WordLookup !== 'undefined' && typeof WordLookup.forms === 'function') {
+      try {
+        const forms = WordLookup.forms(single, wordByKey, splitGloss) || [];
+        for (const f of forms) {
+          const lem = SyncModel.normWord(f?.word || '');
+          if (lem && bank[lem] && single.startsWith(lem.slice(0, Math.max(3, lem.length - 1)))) {
+            return checkLemma(lem);
+          }
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  function resolveContextPrompt(wordStr, senseId, stage, customQuote = '') {
+    const vve = window.VocabVerifyEngine;
+    if (!vve) return null;
+    const cleanW = String(wordStr || '').trim();
+    const lookupRes = cleanW ? lookupToken(cleanW) : null;
+    const wordObj = resolveDeckWordObj(cleanW) || lookupRes?.entry || cleanW;
+    const opts = {
+      wordLookup: id => resolveDeckWordObj(id),
+      ...(customQuote ? { customSentenceEn: customQuote } : {}),
+    };
+    const prompt = vve.getSingleSensePrompt(wordObj, senseId || null, stage || 'day1', opts);
+    if (customQuote && prompt && prompt.preReveal) {
+      // Ensure the exact clicked article sentence is honored when practicing the clicked sentence!
+      if (ctxPractice.useArticleQuote || !prompt.preReveal.sentenceEn) {
+        prompt.preReveal = { ...prompt.preReveal, sentenceEn: customQuote };
+      }
+    }
+    return { prompt, wordObj };
+  }
+
+  function openContextPractice(opts = {}) {
+    if (isClosedBookLockedNow()) {
+      toast('🔒 闭卷锁定 / 独立检测未交卷前暂不打开语境迁移提示，交卷或解除闭卷后可用');
+      return;
+    }
+    hideToast();
+    const p = currentPassageId ? passageById(currentPassageId) : null;
+    let targetWord = String(opts.word || '').trim();
+    let targetSenseId = String(opts.senseId || '').trim();
+    let quote = String(opts.articleQuote || '').trim();
+
+    if (targetWord) {
+      // STRICT P0-4 RULE: Bind strictly to the EXACT word the user clicked — NEVER scan `quote` to hijack another word!
+      const bankHit = matchExactClickedBankWord(targetWord, quote);
+      if (bankHit) {
+        targetWord = bankHit.word;
+        if (!targetSenseId) targetSenseId = bankHit.senseId || '';
+      } else {
+        const clean = SyncModel.normWord(targetWord).replace(/^[^a-z'\-\s]+|[^a-z'\-\s]+$/g, '');
+        const single = clean.split(/\s+/)[0] || clean;
+        const deckObj = resolveDeckWordObj(single) || resolveDeckWordObj(clean);
+        targetWord = deckObj ? deckObj.word : (single || targetWord);
+      }
+    } else if (quote) {
+      const hit = detectSenseBankWordFromText(quote);
+      if (hit) {
+        targetWord = hit.word;
+        targetSenseId = hit.senseId || '';
+      }
+    }
+
+    if (!targetWord) {
+      const picked = pickDynamicDefaultContextWord(p);
+      targetWord = picked.word;
+      if (!targetSenseId && picked.senseId) targetSenseId = picked.senseId;
+      if (!quote && picked.articleQuote) quote = picked.articleQuote;
+    }
+
+    const vve = window.VocabVerifyEngine;
+    const wordObj = resolveDeckWordObj(targetWord) || lookupToken(targetWord)?.entry || targetWord;
+    const resolvedRes = vve?.resolveSensesForWord
+      ? vve.resolveSensesForWord(wordObj, { wordLookup: id => resolveDeckWordObj(id) })
+      : null;
+    const resolvedSenses = Array.isArray(resolvedRes) ? resolvedRes : (resolvedRes?.senses || []);
+    const defaultSenseId = resolvedSenses[0]?.senseId || `${SyncModel.normWord(targetWord)}:s1`;
+
+    ctxPractice.word = typeof wordObj === 'object' && wordObj.word ? wordObj.word : targetWord;
+    ctxPractice.senseId = targetSenseId || defaultSenseId;
+    ctxPractice.stage = opts.stage || 'day1';
+    ctxPractice.passageId = opts.passageId !== undefined ? opts.passageId : (currentPassageId || '');
+    ctxPractice.articleQuote = quote;
+    ctxPractice.useArticleQuote = Boolean(quote && opts.useArticleQuote !== false);
+    ctxPractice.taskId = opts.taskId || '';
+    ctxPractice.questionId = opts.questionId || (activeQuestionId ? String(activeQuestionId) : '');
+    ctxPractice.revealed = false;
+    ctxPractice.sawAnswerFirst = false;
+    ctxPractice.lastResult = null;
+    ctxPractice.lastEventId = null;
+
+    openRightDrawer('context');
+  }
+
+  function saveContextDraftInput(textVal, cueVal) {
+    state.studyHub ||= { taskProgress: {}, taskEvents: [], drafts: {} };
+    const dk = getContextDraftKey();
+    const prev = state.studyHub.drafts[dk] || {};
+    const anchor = captureArticleScrollAnchor();
+    const resolved = resolveDeckWordObj(ctxPractice.word);
+    state.studyHub.drafts[dk] = {
+      ...prev,
+      draftKey: dk,
+      taskId: ctxPractice.taskId || prev.taskId || '',
+      passageId: ctxPractice.passageId || currentPassageId || prev.passageId || '',
+      wordId: resolved?.id != null ? String(resolved.id) : `w:${SyncModel.normWord(ctxPractice.word)}`,
+      senseId: ctxPractice.senseId,
+      questionId: ctxPractice.questionId || prev.questionId || '',
+      scrollAnchor: anchor,
+      text: String(textVal ?? ''),
+      cueText: String(cueVal ?? ''),
+      device: currentDeviceId(),
+      updatedAt: Date.now(),
+      submittedEventId: prev.submittedEventId || null,
+      ...(Array.isArray(prev.conflicts) && prev.conflicts.length ? { conflicts: prev.conflicts } : {}),
+    };
+    saveState();
+  }
+
+  function confirmPendingOutcomeLocalFallback(eventId, verdict) {
+    const labelMap = {
+      firstTryHit: '揭晓后确认想对',
+      firstTryMiss: '揭晓后确认未想对',
+      pending_review: '保持待核',
+    };
+    const evMap = state.vocab.senseEvidence || {};
+    let updatedEntry = null;
+    for (const entry of Object.values(evMap)) {
+      if (!entry || !Array.isArray(entry.records)) continue;
+      const rec = entry.records.find(r => r && r.eventId === eventId);
+      if (rec) {
+        rec.outcome = verdict;
+        rec.confirmedAt = Date.now();
+        entry.lastOutcome = verdict;
+        entry.lastOutcomeLabel = labelMap[verdict] || verdict;
+        entry.updatedAt = Date.now();
+        updatedEntry = entry;
+        break;
+      }
+    }
+    return { applied: Boolean(updatedEntry), entry: updatedEntry, label: labelMap[verdict] || verdict };
+  }
+
+  function applyPendingVerificationConfirm(eventId, verdict, senseId = '') {
+    const vve = window.VocabVerifyEngine;
+    const valid = ['firstTryHit', 'firstTryMiss', 'pending_review'].includes(verdict) ? verdict : 'pending_review';
+    const labelMap = {
+      firstTryHit: '首答想对',
+      firstTryMiss: '首答未想起',
+      pending_review: '待核',
+    };
+    if (vve && typeof vve.confirmPendingVerification === 'function') {
+      const res = vve.confirmPendingVerification(
+        { senseEvidence: state.vocab.senseEvidence, verifyQueue: state.vocab.verifyQueue },
+        eventId,
+        valid,
+        {
+          at: window.TodayCourseView?.getNowMs?.() ?? Date.now(),
+          ...(senseId ? { senseId } : {}),
+        }
+      );
+      if (res && res.senseEvidence) state.vocab.senseEvidence = res.senseEvidence;
+      if (res && res.verifyQueue) state.vocab.verifyQueue = res.verifyQueue;
+      return {
+        applied: Boolean(res?.applied !== false),
+        entry: res?.entry || null,
+        outcome: res?.outcome || valid,
+        label: res?.outcomeLabel || res?.label || labelMap[valid],
+      };
+    }
+    const fb = confirmPendingOutcomeLocalFallback(eventId, valid);
+    return { applied: fb.applied, entry: fb.entry, outcome: valid, label: labelMap[valid] };
+  }
+
+  function confirmContextPendingOutcome(verdict) {
+    if (!ctxPractice.lastEventId) return;
+    const res = applyPendingVerificationConfirm(ctxPractice.lastEventId, verdict, ctxPractice.senseId || '');
+    ctxPractice.lastResult = {
+      ...(ctxPractice.lastResult || {}),
+      graded: {
+        ...(ctxPractice.lastResult?.graded || {}),
+        outcome: res.outcome,
+        label: res.label,
+      },
+      entry: res.entry || ctxPractice.lastResult?.entry || null,
+      confirmedVerdict: verdict,
+    };
+    saveState();
+    markDirty('context-practice-confirm');
+    toast(`✓ 已确认「${ctxPractice.word}」：${res.label}（本机待同步）`);
+    renderContextDrawerPanel();
+  }
+
+  function submitContextPractice(mode = 'submit') {
+    const vve = window.VocabVerifyEngine;
+    if (!vve) return;
+    if (!ctxPractice.word) {
+      const picked = pickDynamicDefaultContextWord();
+      ctxPractice.word = picked.word;
+      ctxPractice.senseId = picked.senseId || '';
+    }
+    const resolved = resolveContextPrompt(
+      ctxPractice.word,
+      ctxPractice.senseId,
+      ctxPractice.stage,
+      ctxPractice.useArticleQuote ? ctxPractice.articleQuote : ''
+    );
+    const prompt = resolved?.prompt;
+    if (!prompt) return;
+    const dk = getContextDraftKey();
+    const draft = state.studyHub?.drafts?.[dk] || {};
+    const meaningInput = document.getElementById('ctx-meaning-input');
+    const cueInput = document.getElementById('ctx-cue-input');
+    const respText = meaningInput ? meaningInput.value : (draft.text || '');
+    const cueText = cueInput ? cueInput.value : (draft.cueText || '');
+
+    saveContextDraftInput(respText, cueText);
+
+    const graded = mode === 'miss'
+      ? vve.gradeOptionlessResponse(prompt, respText, { selfMarkedMiss: true })
+      : (mode === 'skip'
+        ? vve.gradeOptionlessResponse(prompt, respText, { skipped: true })
+        : vve.gradeOptionlessResponse(prompt, respText));
+
+    const nowMs = window.TodayCourseView?.getNowMs?.() ?? Date.now();
+    const stableEventId = ctxPractice.lastEventId || `sv:${prompt.senseId}:${ctxPractice.stage}:${nowMs}:${Math.random().toString(36).slice(2, 6)}`;
+    const recRes = vve.recordVerificationAttempt(
+      { senseEvidence: state.vocab.senseEvidence, verifyQueue: state.vocab.verifyQueue },
+      {
+        eventId: stableEventId,
+        wordId: prompt.wordId,
+        word: prompt.word,
+        senseId: prompt.senseId,
+        pos: prompt.pos,
+        meaningZh: prompt.postReveal.meaningZh,
+        stage: ctxPractice.stage,
+        outcome: graded.outcome,
+        sawAnswerFirst: Boolean(ctxPractice.sawAnswerFirst),
+        responseText: respText,
+        cueText,
+        sentenceId: prompt.sentenceId,
+        device: currentDeviceId(),
+        at: nowMs,
+      }
+    );
+
+    if (recRes.applied) {
+      state.vocab.senseEvidence = recRes.senseEvidence;
+      state.vocab.verifyQueue = recRes.verifyQueue;
+      ctxPractice.lastEventId = stableEventId;
+      ctxPractice.lastResult = { graded, entry: recRes.entry, eventId: stableEventId };
+      ctxPractice.revealed = true;
+
+      state.studyHub.drafts[dk] = {
+        ...(state.studyHub.drafts[dk] || {}),
+        draftKey: dk,
+        wordId: prompt.wordId,
+        senseId: prompt.senseId,
+        text: respText,
+        cueText,
+        submittedEventId: stableEventId,
+        updatedAt: nowMs,
+      };
+
+      // If attached to an active today English task, emit structured taskEvent with stable eventId
+      if (ctxPractice.taskId && window.StudyHubModel) {
+        const tl = window.TodayCourseView?.buildTimeline?.();
+        if (tl && tl.isToday) {
+          const prevStatus = state.studyHub.taskProgress[ctxPractice.taskId]?.status || 'planned';
+          const teRes = window.StudyHubModel.createTaskEvent({
+            taskId: ctxPractice.taskId,
+            execDate: tl.requestedYmd,
+            prevStatus,
+            nextStatus: 'started',
+            actionSource: 'user_manual',
+            device: currentDeviceId(),
+            note: `完成 ${prompt.word} (${prompt.senseId}) 语境迁移练习`,
+            nowMs,
+            eventId: `te:ctx:${stableEventId}`,
+          });
+          if (teRes.ok) {
+            const applied = window.StudyHubModel.applyTaskEvent(
+              state.studyHub.taskProgress,
+              state.studyHub.taskEvents,
+              teRes.event,
+              { isPreview: false, realTodayYmd: tl.realTodayYmd }
+            );
+            if (applied.applied) {
+              state.studyHub.taskProgress = applied.taskProgress;
+              state.studyHub.taskEvents = applied.taskEvents;
+            }
+          }
+        }
+      }
+
+      saveState();
+      markDirty('context-practice-submit');
+      toast(graded.outcome === 'pending_review'
+        ? `👁 已揭晓「${prompt.word}」目标义，请诚实自核是否想对`
+        : `✓ 已记录「${prompt.word} · ${prompt.pos || '目标义'}」：${graded.label}（本机待同步）`);
+      renderContextDrawerPanel();
+    } else if (recRes.reason === 'duplicate_event_id') {
+      toast('✓ 本次语境作答已记录（防重复计数保护）');
+    }
+  }
+
+  function summarizeSenseEvidence(ev) {
+    if (!ev || typeof ev !== 'object') return { count: 0, hits: 0, misses: 0 };
+    if (Array.isArray(ev.records)) {
+      const indep = ev.records.filter(r => r && !r.sawAnswerFirst && (r.outcome === 'firstTryHit' || r.outcome === 'firstTryMiss'));
+      return {
+        count: indep.length,
+        hits: indep.filter(r => r.outcome === 'firstTryHit').length,
+        misses: indep.filter(r => r.outcome === 'firstTryMiss').length,
+      };
+    }
+    return {
+      count: Number(ev.independentFirstAttemptCount || 0),
+      hits: Number(ev.independentFirstAttemptHits || 0),
+      misses: Number(ev.independentFirstAttemptMisses || 0),
+    };
+  }
+
+  function renderContextConflictHtml(draft) {
+    const conflicts = Array.isArray(draft?.conflicts) ? draft.conflicts.filter(c => c && c.text) : [];
+    if (!conflicts.length) return '';
+    return `<div class="ctx-conflict-box" id="ctx-conflict-box">
+      <strong>⚠️ 检测到跨设备离线草稿冲突（已完整保留双方草稿，未覆盖已交记录）</strong>
+      ${conflicts.map((c, idx) => `
+        <div style="padding:6px 8px;border-radius:8px;background:var(--surface);border:1px solid var(--line)">
+          <div style="font-size:11.5px;color:var(--muted)">来自 ${esc(c.device || '另一台设备')} · ${c.updatedAt ? new Date(c.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : ''}</div>
+          <div style="margin:3px 0">${esc(c.text)}</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <button type="button" class="ghost-sm" data-ctx-conflict-adopt="${idx}">采用此草稿</button>
+            <button type="button" class="ghost-sm" data-ctx-conflict-merge="${idx}">合并到当前草稿</button>
+          </div>
+        </div>`).join('')}
+    </div>`;
+  }
+
+  function refreshContextConflictSlotInPlace() {
+    const slot = document.getElementById('ctx-conflict-slot');
+    if (!slot) return;
+    const dk = getContextDraftKey();
+    const draft = state.studyHub?.drafts?.[dk] || {};
+    slot.innerHTML = renderContextConflictHtml(draft);
+  }
+
+  function renderContextDrawerPanel() {
+    const panel = document.getElementById('drawer-panel-context');
+    if (!panel) return;
+    if (isClosedBookLockedNow()) {
+      panel.innerHTML = '<div class="ctx-card spoiler-shield">🔒 闭卷锁定期间已隐藏语境迁移与解析抽屉，交卷或解除闭卷后恢复。</div>';
+      return;
+    }
+    const vve = window.VocabVerifyEngine;
+    if (!vve) {
+      panel.innerHTML = '<div class="ctx-card">语境验证引擎未加载。</div>';
+      return;
+    }
+
+    if (!ctxPractice.word) {
+      const picked = pickDynamicDefaultContextWord();
+      ctxPractice.word = picked.word;
+      ctxPractice.senseId = picked.senseId || '';
+      if (!ctxPractice.articleQuote && picked.articleQuote) {
+        ctxPractice.articleQuote = picked.articleQuote;
+        ctxPractice.useArticleQuote = true;
+      }
+    }
+
+    const bankWords = vve.listSenseBankWords ? vve.listSenseBankWords() : Object.keys(vve.SENSE_BANK || {});
+    const resolved = resolveContextPrompt(
+      ctxPractice.word,
+      ctxPractice.senseId,
+      ctxPractice.stage,
+      ctxPractice.useArticleQuote ? ctxPractice.articleQuote : ''
+    );
+    const prompt = resolved.prompt;
+    const wordObj = resolved.wordObj;
+    ctxPractice.senseId = prompt.senseId;
+
+    const resolvedSensesRes = vve.resolveSensesForWord
+      ? vve.resolveSensesForWord(wordObj, { wordLookup: id => resolveDeckWordObj(id) })
+      : null;
+    const senses = Array.isArray(resolvedSensesRes)
+      ? resolvedSensesRes
+      : (resolvedSensesRes?.senses || vve.SENSE_BANK?.[SyncModel.normWord(prompt.word)]?.senses || []);
+    const currentNorm = SyncModel.normWord(prompt.word);
+    const inBank = bankWords.some(w => SyncModel.normWord(w) === currentNorm);
+    const selectOptionsHtml = [
+      ...(!inBank ? [`<option value="${esc(prompt.word)}" selected>${esc(prompt.word)}（当前点选词）</option>`] : []),
+      ...bankWords.map(w => `<option value="${esc(w)}" ${SyncModel.normWord(w) === currentNorm ? 'selected' : ''}>${esc(w)}</option>`),
+    ].join('');
+
+    const dk = getContextDraftKey();
+    const draft = state.studyHub?.drafts?.[dk] || {};
+    const evidence = state.vocab?.senseEvidence?.[prompt.senseId] || null;
+    const evStats = summarizeSenseEvidence(evidence);
+    const wordEvidenceCount = Object.values(state.vocab?.senseEvidence || {}).filter(e => e && SyncModel.normWord(e.word) === currentNorm).length;
+
+    const conflictHtml = `<div id="ctx-conflict-slot">${renderContextConflictHtml(draft)}</div>`;
+
+    const needsSelfConfirm = Boolean(
+      ctxPractice.revealed &&
+      ctxPractice.lastResult?.graded?.outcome === 'pending_review' &&
+      ctxPractice.lastResult?.confirmedVerdict !== 'pending_review'
+    );
+
+    const selfConfirmHtml = needsSelfConfirm
+      ? `<div class="ctx-confirm-box" id="ctx-pending-confirm-box">
+          <strong>🧭 对照下方目标释义诚实自核（绝不因近义词字面差异硬判错）：</strong>
+          <div class="ctx-confirm-row">
+            <button type="button" class="ok-sm" data-ctx-confirm="firstTryHit">✅ 刚才想对了</button>
+            <button type="button" class="danger-sm" data-ctx-confirm="firstTryMiss">❌ 没想对</button>
+            <button type="button" class="ghost-sm" data-ctx-confirm="pending_review">⏸ 保持待核</button>
+          </div>
+        </div>`
+      : '';
+
+    const resultBadgeHtml = ctxPractice.lastResult
+      ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <span class="ctx-result-pill ${ctxPractice.lastResult.graded.outcome === 'firstTryMiss' ? 'bad' : (ctxPractice.lastResult.graded.outcome === 'pending_review' ? 'warn' : '')}">
+            结果：${esc(ctxPractice.lastResult.graded.label)}${ctxPractice.lastResult.entry?.diagnosticLabel ? ` · ${esc(ctxPractice.lastResult.entry.diagnosticLabel)}` : ''}
+          </span>
+          ${hasUnsyncedChanges() ? '<span class="rail-sync-badge dirty">本机待同步</span>' : '<span class="rail-sync-badge">已同步</span>'}
+        </div>`
+      : '';
+
+    const fallbackGloss = (typeof wordObj === 'object' && wordObj)
+      ? (wordObj.glosses?.[0] || wordObj.cetGlosses?.[0] || wordObj.cet4Glosses?.[0] || wordObj.examples?.[0]?.meaning || '')
+      : '';
+    const targetMeaning = prompt.postReveal.meaningZh || fallbackGloss || '（见原句语境）';
+
+    const revealHtml = ctxPractice.revealed
+      ? `<div class="ctx-reveal-box" id="ctx-reveal-box">
+          <div><strong>目标义项（${esc(prompt.pos || '当前语境')}）：</strong>${esc(targetMeaning)}</div>
+          ${prompt.postReveal.collocation ? `<div><strong>核心搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : ''}
+          ${prompt.postReveal.sentenceZh ? `<div><strong>句意参考：</strong>${esc(prompt.postReveal.sentenceZh)}</div>` : ''}
+          ${prompt.postReveal.sentenceExplain ? `<div><strong>语境线索拆解：</strong>${esc(prompt.postReveal.sentenceExplain)}</div>` : ''}
+          ${prompt.postReveal.otherSensesCollapsed?.length ? `<details>
+            <summary>展开其他义项（默认折叠以保持单义专注 · 共 ${prompt.postReveal.otherSensesCollapsed.length} 项）</summary>
+            <div style="display:grid;gap:5px;margin-top:6px">
+              ${prompt.postReveal.otherSensesCollapsed.map(os => `<div style="font-size:12.5px"><b>${esc(os.pos)}</b> ${esc(os.meaningZh)}${os.collocation ? ` · <i>${esc(os.collocation)}</i>` : ''}</div>`).join('')}
+            </div>
+          </details>` : ''}
+        </div>`
+      : '';
+
+    const displaySentence = (ctxPractice.useArticleQuote && ctxPractice.articleQuote)
+      ? ctxPractice.articleQuote
+      : (prompt.preReveal.sentenceEn || ctxPractice.articleQuote || `请结合语境写出 “${prompt.word}” 的准确中文词义。`);
+
+    panel.innerHTML = `<div class="ctx-card" id="ctx-practice-card" data-word="${esc(prompt.word)}" data-sense-id="${esc(prompt.senseId)}" data-stage="${esc(prompt.stage)}" data-revealed="${ctxPractice.revealed ? '1' : '0'}">
+      <div class="ctx-head">
+        <div>
+          <div class="ctx-word-title" lang="en">${esc(prompt.word)} <span class="origin-badge official">${esc(prompt.pos || '语境')}</span></div>
+          <div class="ctx-source-note">${ctxPractice.useArticleQuote && ctxPractice.articleQuote ? '原句语境精练 · 可切陌生新句迁移' : '同义项陌生新句迁移（防背例句）'}</div>
+        </div>
+        <select id="ctx-word-select" class="filter-select" style="height:28px;font-size:12px" aria-label="切换多义词练习">
+          ${selectOptionsHtml}
+        </select>
+      </div>
+
+      ${senses.length > 1 ? `<div class="ctx-sense-picker" role="group" aria-label="独立义项切换（不混并）">
+        ${senses.slice(0, 4).map((s, idx) => `<button type="button" class="ghost-sm ${s.senseId === prompt.senseId ? 'active' : ''}" data-ctx-pick-sense="${esc(s.senseId)}">义项 ${idx + 1} (${esc(s.pos || `义${idx + 1}`)})</button>`).join('')}
+      </div>` : ''}
+
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        ${ctxPractice.articleQuote ? `<button type="button" class="ghost-sm ${ctxPractice.useArticleQuote ? 'active' : ''}" data-ctx-use-article="1">📄 文章原句</button>` : ''}
+        ${[['day1', '隔日新句 (Day+1)'], ['day7', '7 天抽测 (Day+7)'], ['exposure', '初见语境']].map(([stg, lbl]) =>
+          `<button type="button" class="ghost-sm ${!ctxPractice.useArticleQuote && ctxPractice.stage === stg ? 'active' : ''}" data-ctx-stage="${stg}">${lbl}</button>`).join('')}
+      </div>
+
+      <div class="ctx-sentence-box" lang="en">${esc(displaySentence)}</div>
+
+      ${conflictHtml}
+
+      <div class="field-row">
+        <label for="ctx-meaning-input">① ${esc(prompt.preReveal.promptZh)}</label>
+        <textarea id="ctx-meaning-input" class="ctx-input" rows="2" placeholder="无选项主动回想：写出该词在此句中的精准中文义…">${esc(draft.text || '')}</textarea>
+      </div>
+      <div class="field-row">
+        <label for="ctx-cue-input">② ${esc(prompt.preReveal.cuePrompt)}</label>
+        <input id="ctx-cue-input" class="ctx-input" value="${esc(draft.cueText || '')}" placeholder="选填：句中支撑判断的关键线索词…">
+      </div>
+
+      ${resultBadgeHtml}
+
+      <div class="btn-row" style="margin-top:2px">
+        <button type="button" class="solid-sm" id="btn-ctx-submit">✅ 提交本义项判定</button>
+        <button type="button" class="danger-sm" id="btn-ctx-miss">❌ 没想起（记失误）</button>
+        <button type="button" class="ghost-sm" id="btn-ctx-reveal">${ctxPractice.revealed ? '👁 已揭晓' : '👁 先看解析'}</button>
+        <button type="button" class="ghost-sm" id="btn-ctx-skip">⏭ 跳过</button>
+      </div>
+
+      ${selfConfirmHtml}
+      ${revealHtml}
+
+      <div class="ctx-source-note" id="ctx-evidence-summary">
+        本义项独立首答：<b>${evStats.hits}/${evStats.count}</b>
+        ${evidence?.lastOutcomeLabel ? ` · 最近：${esc(evidence.lastOutcomeLabel)}` : (evidence?.lastOutcome ? ` · 最近：${esc(evidence.lastOutcome)}` : '')}
+        ${evidence?.diagnosticLabel ? ` · 诊断：<b>${esc(evidence.diagnosticLabel)}</b>` : ''}
+        ${wordEvidenceCount > 0 ? ` · 「${esc(prompt.word)}」已建独立义项记录 ${wordEvidenceCount} 条` : ''}
+      </div>
+    </div>`;
+  }
+
+  function renderNuanceDrawerPanel() {
+    const panel = document.getElementById('drawer-panel-nuance');
+    if (!panel) return;
+    if (isClosedBookLockedNow()) {
+      panel.innerHTML = '<div class="ctx-card spoiler-shield">🔒 闭卷锁定期间已隐藏词义辨析与折叠释义，交卷或解除闭卷后恢复。</div>';
+      return;
+    }
+    const vve = window.VocabVerifyEngine;
+    if (!vve) return;
+    const wordToShow = ctxPractice.word || pickDynamicDefaultContextWord().word;
+    const wordObj = resolveDeckWordObj(wordToShow) || wordToShow;
+    const prompt = vve.getSingleSensePrompt(wordObj, ctxPractice.senseId || null, 'exposure', { wordLookup: id => resolveDeckWordObj(id) });
+    panel.innerHTML = `<div class="ctx-card">
+      <div class="ctx-head">
+        <div class="ctx-word-title" lang="en">${esc(prompt.word)} <span class="origin-badge official">${esc(prompt.pos || '')}</span></div>
+        <button type="button" class="solid-sm" id="btn-nuance-to-ctx">🧠 做陌生句迁移题</button>
+      </div>
+      <div style="font-size:14px;font-weight:700;color:var(--green)">当前专注义项：${esc(prompt.postReveal.meaningZh || '（见例句语境）')}</div>
+      ${prompt.postReveal.collocation ? `<div style="font-size:13px"><strong>必背搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : ''}
+      ${prompt.preReveal.sentenceEn ? `<div class="ctx-sentence-box" lang="en">${esc(prompt.preReveal.sentenceEn)}</div>` : ''}
+      ${prompt.postReveal.sentenceExplain ? `<div style="font-size:12.5px;color:var(--text)"><strong>辨析线索：</strong>${esc(prompt.postReveal.sentenceExplain)}</div>` : ''}
+      ${prompt.postReveal.otherSensesCollapsed?.length ? `<details>
+        <summary>折叠的其他义项（${prompt.postReveal.otherSensesCollapsed.length} 项 · 避免一次记忆干扰）</summary>
+        <div style="display:grid;gap:6px;margin-top:7px">
+          ${prompt.postReveal.otherSensesCollapsed.map(os => `<div style="padding:6px 8px;border-radius:8px;background:var(--paper);border:1px solid var(--line);font-size:12.5px">
+            <b>${esc(os.pos)}</b> ${esc(os.meaningZh)}<br><small style="color:var(--muted)">${esc(os.collocation || '')}</small>
+            <div style="margin-top:4px"><button type="button" class="ghost-sm" data-nuance-practice-sense="${esc(os.senseId)}">单独练此义项 →</button></div>
+          </div>`).join('')}
+        </div>
+      </details>` : ''}
+    </div>`;
+  }
+
+  function openStudyNoteDrawer(item) {
+    selectedStudyNoteTask = item || window.TodayCourseView?.getSelectedTask?.() || null;
+    openRightDrawer('studynote');
+  }
+
+  function renderStudyNoteDrawerPanel() {
+    const panel = document.getElementById('drawer-panel-studynote');
+    if (!panel) return;
+    const item = selectedStudyNoteTask || window.TodayCourseView?.getSelectedTask?.() || null;
+    if (!item) {
+      panel.innerHTML = `<div class="ctx-card">
+        <h4>✍️ StudyNote 定位与平板分屏指引</h4>
+        <p style="font-size:13px;color:var(--text)">点击左侧今日时间轴中的任意数学、408、期末速通册（99a/99b）或批改复练（11a）任务，即可在此查看精准定位、复制定位串与分屏回跳指引。</p>
+        <button type="button" class="solid-sm" id="btn-drawer-open-sn-root">✍️ 直接打开 StudyNote</button>
+      </div>`;
+      return;
+    }
+    const action = window.StudyHubModel?.resolveTaskAction
+      ? window.StudyHubModel.resolveTaskAction(item, { platform: 'tablet' })
+      : { routeType: 'studynote_course', uri: 'studynote://open', manualSteps: '', copyLocator: '', inkNotice: '', labId: null, closedBookLockdown: Boolean(item.closedBook), platformHint: '' };
+    const closed = Boolean(item.closedBook || action.closedBookLockdown || isClosedBookLockedNow());
+
+    panel.innerHTML = `<div class="ctx-card" id="studynote-drawer-card">
+      <div class="ctx-head">
+        <strong>${esc(item.title)}</strong>
+        ${closed ? '<span class="rail-status-pill" style="background:var(--red-soft);color:var(--red)">🔒 闭卷</span>' : ''}
+      </div>
+      ${item.startTime && item.endTime ? `<div class="ctx-source-note">执行时段：${esc(item.execDate)} ${esc(item.startTime)}–${esc(item.endTime)}（${item.durationMin || 0} 分钟）</div>` : ''}
+      <div class="tc-locator-box">
+        <div><strong>精确路径（选日期 → 原课包 → 页码）：</strong><br>${esc(action.manualSteps || '打开 StudyNote → 选择对应课包日期与页码')}</div>
+        ${action.copyLocator ? `<div class="tc-locator-code" id="sn-drawer-copy-code">${esc(action.copyLocator)}</div>` : ''}
+        ${action.inkNotice ? `<div style="font-size:12px;color:var(--muted)">🛡️ ${esc(action.inkNotice)}</div>` : ''}
+      </div>
+      <div class="btn-row" style="margin-top:0">
+        ${action.uri ? `<button type="button" class="solid-sm" data-drawer-launch-uri="${esc(action.uri)}">✍️ ${esc(action.buttonLabel || '打开 StudyNote')}</button>` : ''}
+        ${action.copyLocator ? `<button type="button" class="ghost-sm" data-drawer-copy-loc="${esc(action.copyLocator)}">📋 一键复制定位</button>` : ''}
+        ${action.labId && !closed ? `<button type="button" class="solid-sm tc-btn-lab" data-closed-book-hide="1" data-drawer-open-lab="${esc(action.labId)}" data-drawer-lab-date="${esc(item.execDate || '')}">🧪 打开关联机制实验</button>` : ''}
+      </div>
+      <div style="padding:9px 10px;border-radius:10px;background:var(--paper);border:1px solid var(--line);font-size:12.5px;line-height:1.6;color:var(--text)">
+        <strong>📱 平板分屏与回跳说明：</strong><br>
+        1. 浏览器无法内嵌原生 APK，且 StudyNote v2.2.0 仅支持按日期切到「今日课程」页，不支持直跳页码。<br>
+        2. 推荐在平板使用<strong>左右分屏 / 悬浮窗</strong>：一侧保留本精读台时间轴，另一侧打开 StudyNote 手写；本页在半屏（520–767px）会自动收起双侧栏保持零溢出。<br>
+        3. 写完回跳本页后，点对应任务的「已提交」显式标记进度，再点右上角「手动同步」。
+      </div>
+    </div>`;
+  }
+
+  // ---- FULL-SCREEN FAST VOCAB MODE (REAL FSRS ReviewRules + VocabVerifyEngine Integrated!) ----
+  function addFastVocabStudyRecord(prevHist, ev) {
+    const isReview = ev.k === 'review';
+    return {
+      reviews: (prevHist?.reviews || 0) + Number(isReview),
+      lastReview: isReview ? ev.t : (prevHist?.lastReview || 0),
+      lastStudy: ev.t,
+      exact: Boolean(prevHist?.exact || ev.k === 'new'),
+    };
+  }
+
+  function applyVocabDayDelta(dayOrd, deltaObj, sign = 1) {
+    if (!deltaObj || typeof deltaObj !== 'object') return;
+    state.vocab.days ||= {};
+    const key = String(dayOrd);
+    const row = state.vocab.days[key] ? { ...state.vocab.days[key] } : {};
+    for (const [k, v] of Object.entries(deltaObj)) {
+      if (!Number.isFinite(Number(v))) continue;
+      row[k] = Math.max(0, Number(row[k] || 0) + sign * Number(v));
+    }
+    state.vocab.days[key] = row;
+  }
+
+  function formatFastVocabRemainingMs(nowMs = Date.now()) {
+    if (!fvState.budgetStartedAt) return `${String(fvState.budgetMinutes).padStart(2, '0')}:00`;
+    const totalMs = fvState.budgetMinutes * 60_000;
+    const remMs = Math.max(0, totalMs - Math.max(0, nowMs - fvState.budgetStartedAt));
+    const sec = Math.ceil(remMs / 1000);
+    const mm = Math.floor(sec / 60);
+    const ss = sec % 60;
+    return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  }
+
+  function stopFastVocabTimer() {
+    if (fvTimerHandle) {
+      clearInterval(fvTimerHandle);
+      fvTimerHandle = null;
+    }
+  }
+
+  function startFastVocabTimer() {
+    stopFastVocabTimer();
+    if (view !== 'fastvocab' || fvState.mode !== 'budget' || fvState.wrapUpInfo) return;
+    fvTimerHandle = setInterval(() => {
+      if (view !== 'fastvocab' || fvState.mode !== 'budget' || fvState.wrapUpInfo) {
+        stopFastVocabTimer();
+        return;
+      }
+      const el = document.getElementById('fv-budget-clock');
+      const now = window.TodayCourseView?.getNowMs?.() ?? Date.now();
+      if (el) el.textContent = formatFastVocabRemainingMs(now);
+      if (fvState.budgetStartedAt > 0 && (now - fvState.budgetStartedAt) >= fvState.budgetMinutes * 60_000) {
+        if (window.VocabVerifyEngine && fvState.session) {
+          fvState.wrapUpInfo = window.VocabVerifyEngine.wrapUpAtBudgetLimit(fvState.session, fvState.completedSlotIds);
+          stopFastVocabTimer();
+          renderKeepScroll();
+        }
+      }
+    }, 1000);
+  }
+
+  function buildFastVocabQueueInput() {
+    const now = window.TodayCourseView?.getNowMs?.() ?? Date.now();
+    const cards = state.vocab.cards || {};
+    const retry = [];
+    const selected = [];
+    const queued = [];
+    for (const [id, c] of Object.entries(cards)) {
+      if (!c) continue;
+      if (c.phase === 'queued') queued.push(id);
+      else if (c.phase !== 'known' && Number(c.due || 0) <= now) {
+        if (c.phase === 'retry' || c.grade === 1) retry.push(id);
+        else selected.push(id);
+      }
+    }
+    const collectedIds = activeQueue().map(x => {
+      const wObj = resolveDeckWordObj(x.id || x.word);
+      return wObj?.id != null ? String(wObj.id) : (x.id || `w:${SyncModel.normWord(x.word)}`);
+    });
+    const bankIds = (window.VocabVerifyEngine?.listSenseBankWords?.() || []).map(w => {
+      const wObj = resolveDeckWordObj(w);
+      return wObj?.id != null ? String(wObj.id) : `w:${w}`;
+    });
+    const fresh = [...new Set([...collectedIds, ...bankIds])].filter(id => !cards[id]);
+    return { retry, selected, queued, fresh };
+  }
+
+  function ensureFastVocabSession(forceRebuild = false) {
+    const vve = window.VocabVerifyEngine;
+    if (!vve) return;
+    const now = window.TodayCourseView?.getNowMs?.() ?? Date.now();
+    const cohort = vve.buildVerificationCohort({
+      cards: state.vocab.cards,
+      events: state.vocab.events,
+      senseEvidence: state.vocab.senseEvidence,
+      verifyQueue: state.vocab.verifyQueue,
+      wordLookup: id => resolveDeckWordObj(id),
+      nowMs: now,
+      maxDaily: 5,
+    });
+    state.vocab.verifyQueue = cohort.updatedVerifyQueue;
+    fvState.verifyCohort = cohort;
+
+    if (forceRebuild || !fvState.session) {
+      fvState.session = vve.planBudgetedSession({
+        budgetMinutes: fvState.budgetMinutes,
+        queue: buildFastVocabQueueInput(),
+        verifyQueue: state.vocab.verifyQueue,
+        nowMs: now,
+      });
+      fvState.budgetStartedAt = now;
+      fvState.slotPos = 0;
+      fvState.completedSlotIds = [];
+      fvState.revealed = false;
+      fvState.wrapUpInfo = null;
+      fvState.lastRatedSummary = null;
+    }
+  }
+
+  function openFastVocab(opts = {}) {
+    if (isTaskClosedBookLocked()) {
+      toast('🔒 闭卷检测锁定期间暂不打开速刷词卡，完成或解除闭卷后恢复');
+      return;
+    }
+    if (opts.mode) fvState.mode = opts.mode;
+    if (opts.budgetMinutes && [5, 10, 20, 30].includes(Number(opts.budgetMinutes))) {
+      fvState.budgetMinutes = Number(opts.budgetMinutes);
+      devicePrefs.vocabBudgetMinutes = fvState.budgetMinutes;
+      saveDevicePrefs();
+      ensureFastVocabSession(true);
+    } else {
+      ensureFastVocabSession(false);
+    }
+    setView('fastvocab');
+  }
+
+  function formatNextIntervalZh(card) {
+    if (!card) return '';
+    if (card.phase === 'retry' || !card.ivl) return '约 10 分钟后再测';
+    return `${card.ivl} 天后复习`;
+  }
+
+  function rateFastVocabCard(grade) {
+    const vve = window.VocabVerifyEngine;
+    const rules = window.ReviewRules;
+    if (!vve || !fvState.session) return;
+    const slot = fvState.session.slots[fvState.slotPos];
+    if (!slot) return;
+    const g = Math.max(1, Math.min(4, Math.trunc(Number(grade) || 3)));
+    const nowMs = window.TodayCourseView?.getNowMs?.() ?? Date.now();
+    const cardId = String(slot.wordId);
+    const wObj = resolveDeckWordObj(cardId);
+    const wordText = wObj?.word || (cardId.startsWith('w:') ? cardId.slice(2) : cardId);
+    const prevCard = state.vocab.cards[cardId] ? JSON.parse(JSON.stringify(state.vocab.cards[cardId])) : null;
+    const fsrsOrd = rules?.day
+      ? rules.day(nowMs)
+      : (window.StudyHubModel?.getBeijingClock ? window.StudyHubModel.getBeijingClock(nowMs).fsrsDayOrdinal : SyncModel.beijingDay(nowMs));
+    const evId = `fv:${cardId}:${nowMs}:${Math.random().toString(36).slice(2, 6)}`;
+    const dev = currentDeviceId();
+    const prevRev = Number(prevCard?.fsrs?.lastReview || prevCard?.history?.lastReview || 0);
+    const kind = rules?.eventKind ? rules.eventKind(prevCard) : (!prevCard || prevCard.phase === 'queued' ? 'new' : prevCard.phase === 'retry' ? 'relearn' : 'review');
+
+    let nextCard = null;
+    let ev = null;
+    let dayDelta = null;
+    let effDayOrd = fsrsOrd;
+
+    // P0-5: Wire REAL FSRS ReviewRules (shared 1:1 with Phone APK, zero FSRS drift!)
+    if (rules && typeof rules.score === 'function') {
+      const scored = rules.score(prevCard, g, nowMs, cardId, {
+        device: dev,
+        eventId: evId,
+        book: state.profile.examTrack || 'kaoyan1',
+        mode: 'card_flip_recall',
+      });
+      nextCard = scored.card || scored.nextCard;
+      if (nextCard) nextCard.updatedAt = nowMs;
+      ev = scored.event || scored.record;
+      dayDelta = scored.dayDelta || scored.delta || (ev && rules.delta ? rules.delta(ev) : null);
+      if (scored.dayOrdinal != null) effDayOrd = scored.dayOrdinal;
+    } else if (rules && typeof rules.schedule === 'function') {
+      ev = {
+        id: evId,
+        t: nowMs,
+        day: fsrsOrd,
+        w: cardId,
+        k: kind,
+        g,
+        b: state.profile.examTrack || 'kaoyan1',
+        ratingSchemaVersion: vve.RATING_SCHEMA_VERSION || 2,
+        cap: 'recall',
+        mode: 'card_flip_recall',
+        hasOptions: false,
+        sawAnswerFirst: false,
+        grader: 'self',
+        gradable: false,
+        dev,
+        ek: `rev:${dev}:${evId}`,
+        ...(prevRev ? { prevRev } : {}),
+        ...(prevCard?.phase === 'queued' ? { m: 1 } : {}),
+      };
+      const scheduled = rules.schedule(prevCard, g, nowMs, cardId);
+      scheduled.history = addFastVocabStudyRecord(prevCard?.history, ev);
+      scheduled.updatedAt = nowMs;
+      nextCard = scheduled;
+      dayDelta = typeof rules.delta === 'function' ? rules.delta(ev) : null;
+    } else {
+      throw new Error('ReviewRules FSRS engine unavailable');
+    }
+
+    state.vocab.cards ||= {};
+    state.vocab.cards[cardId] = nextCard;
+    state.vocab.events ||= [];
+    state.vocab.events.push(ev);
+    if (dayDelta) applyVocabDayDelta(effDayOrd, dayDelta, 1);
+
+    // If this slot merges an overdue review with隔日验证 (review_with_verify), also clear verifyQueue with ZERO double FSRS!
+    let mergedVerifyNote = '';
+    if (slot.slotType === 'review_with_verify' && slot.senseId) {
+      const inlineResp = document.getElementById('fv-merged-verify-input')?.value?.trim() || '';
+      const prompt = vve.getSingleSensePrompt(wObj || wordText, slot.senseId, slot.verifyStage || 'day1', { wordLookup: id => resolveDeckWordObj(id) });
+      const graded = inlineResp
+        ? vve.gradeOptionlessResponse(prompt, inlineResp)
+        : { outcome: g >= 2 ? 'firstTryHit' : 'firstTryMiss', label: g >= 2 ? '合并验证想对' : '合并验证失误' };
+      const vRes = vve.recordVerificationAttempt(
+        { senseEvidence: state.vocab.senseEvidence, verifyQueue: state.vocab.verifyQueue },
+        {
+          eventId: `sv:merged:${evId}`,
+          queueKey: slot.queueKey,
+          wordId: cardId,
+          word: wordText,
+          senseId: prompt.senseId,
+          pos: prompt.pos,
+          meaningZh: prompt.postReveal.meaningZh,
+          stage: slot.verifyStage || 'day1',
+          outcome: graded.outcome,
+          sawAnswerFirst: false,
+          responseText: inlineResp,
+          sentenceId: prompt.sentenceId,
+          device: dev,
+          at: nowMs,
+        }
+      );
+      if (vRes.applied) {
+        state.vocab.senseEvidence = vRes.senseEvidence;
+        state.vocab.verifyQueue = vRes.verifyQueue;
+        mergedVerifyNote = ' · 已同步完成合并隔日验证';
+      }
+    }
+
+    fvState.completedSlotIds.push(slot.slotId);
+    fvState.lastAction = {
+      evId: ev.id,
+      slotId: slot.slotId,
+      prevPos: fvState.slotPos,
+      wordId: cardId,
+      prevCard,
+      dayOrd: effDayOrd,
+      dayDelta,
+    };
+    const nextIvlLabel = formatNextIntervalZh(nextCard);
+    fvState.lastRatedSummary = {
+      word: wordText,
+      grade: g,
+      label: vve.GRADES_V2[g]?.short || String(g),
+      nextIvlLabel,
+    };
+    fvState.slotPos = Math.min(fvState.session.slots.length, fvState.slotPos + 1);
+    fvState.revealed = false;
+
+    if (fvState.budgetStartedAt > 0 && (nowMs - fvState.budgetStartedAt) >= fvState.budgetMinutes * 60_000) {
+      fvState.wrapUpInfo = vve.wrapUpAtBudgetLimit(fvState.session, fvState.completedSlotIds);
+      stopFastVocabTimer();
+    }
+
+    saveState();
+    markDirty('fastvocab-rate');
+    toast(`已评「${wordText}」：${vve.GRADES_V2[g]?.short || g}（${nextIvlLabel}${mergedVerifyNote} · 本机待同步）`);
+    renderKeepScroll();
+  }
+
+  function undoLastFastVocabAction() {
+    if (!fvState.lastAction) return;
+    const { evId, slotId, prevPos, wordId, prevCard, dayOrd, dayDelta } = fvState.lastAction;
+    state.vocab.events = (state.vocab.events || []).filter(e => e && e.id !== evId);
+    state.vocab.undoneEventIds ||= [];
+    if (evId && !state.vocab.undoneEventIds.includes(evId)) {
+      state.vocab.undoneEventIds.push(evId);
+    }
+    if (wordId) {
+      if (prevCard) state.vocab.cards[wordId] = prevCard;
+      else delete state.vocab.cards[wordId];
+    }
+    if (dayDelta && dayOrd != null) applyVocabDayDelta(dayOrd, dayDelta, -1);
+    fvState.completedSlotIds = fvState.completedSlotIds.filter(id => id !== slotId);
+    fvState.slotPos = prevPos;
+    fvState.revealed = true;
+    fvState.lastAction = null;
+    fvState.lastRatedSummary = null;
+    saveState();
+    markDirty('fastvocab-undo');
+    toast('↶ 已撤销上一条 FSRS 评分并还原原卡调度');
+    renderKeepScroll();
+  }
+
+  function toggleFastVocabEarlyPref(wordId, wordText) {
+    state.vocab.earlyReviewPrefs ||= {};
+    const prev = state.vocab.earlyReviewPrefs[wordId];
+    const nowMs = window.TodayCourseView?.getNowMs?.() ?? Date.now();
+    const todayYmd = window.TodayCourseView?.getClock?.(nowMs)?.ymd || SyncModel.shanghaiDateStr(nowMs);
+    const nextActive = !(prev && prev.active);
+    state.vocab.earlyReviewPrefs[wordId] = {
+      wordId,
+      word: wordText,
+      horizon: 'later_today',
+      targetAt: nowMs,
+      targetDate: todayYmd,
+      source: 'post_rating_star',
+      reason: '想早点再练',
+      active: nextActive,
+      completedAt: prev?.completedAt || 0,
+      updatedAt: nowMs,
+      device: currentDeviceId(),
+    };
+    saveState();
+    markDirty('early-review-pref');
+    toast(nextActive ? `⭐ 已将「${wordText}」加入想早点再练（零 FSRS 漂移）` : `已取消「${wordText}」想早点再练`);
+    renderKeepScroll();
+  }
+
+  function renderFastVocab() {
+    const vve = window.VocabVerifyEngine;
+    if (!vve) return '<div class="scroll-view"><div class="ana-card">词卡验证引擎未加载。</div></div>';
+    ensureFastVocabSession(false);
+
+    const ses = fvState.session;
+    const cohortItems = fvState.verifyCohort?.items || [];
+    const nowMs = window.TodayCourseView?.getNowMs?.() ?? Date.now();
+    const headerHtml = `<section class="fv-budget-bar">
+      <div>
+        <h2 style="font-size:19px">⚡ 全屏速刷词卡与隔日语境验证</h2>
+        <p style="font-size:12.5px;color:var(--muted)">真实 FSRS 调度（与手机词卡 1:1 一致）· 同词隔日验证合并单槽位（零重复扣时）</p>
+      </div>
+      <div class="mode-seg">
+        <button type="button" class="${fvState.mode === 'budget' ? 'on' : ''}" data-fv-mode="budget">⏱ 预算速刷 (${ses?.counts?.totalSlots || 0})</button>
+        <button type="button" class="${fvState.mode === 'verify' ? 'on' : ''}" data-fv-mode="verify">🧪 隔日验证 (${cohortItems.length})</button>
+        <button type="button" class="${fvState.mode === 'drill' ? 'on' : ''}" data-fv-mode="drill">🎯 3–5m 微练</button>
+      </div>
+    </section>`;
+
+    let bodyHtml = '';
+    if (fvState.mode === 'budget') {
+      const budgetBtns = vve.BUDGET_PRESETS.map(m =>
+        `<button type="button" class="filter-chip ${fvState.budgetMinutes === m ? 'active' : ''}" data-fv-budget="${m}">${m} 分钟</button>`
+      ).join('');
+      const slot = ses?.slots?.[fvState.slotPos] || null;
+      const lastBarHtml = fvState.lastRatedSummary
+        ? `<div class="tc-hub-sync-bar" style="padding:7px 12px">
+            <span>✓ 上一词 <strong lang="en">${esc(fvState.lastRatedSummary.word)}</strong>：${esc(fvState.lastRatedSummary.label)} → <strong>${esc(fvState.lastRatedSummary.nextIvlLabel)}</strong></span>
+            ${fvState.lastAction ? '<button type="button" class="ghost-sm" id="btn-fv-undo">↶ 撤销上一条</button>' : ''}
+          </div>`
+        : '';
+
+      let stageHtml = '';
+      if (fvState.wrapUpInfo) {
+        stageHtml = `<article class="fv-card" id="fv-wrapup-card">
+          <h3>✅ 到点平静收尾</h3>
+          <p style="font-size:14.5px;line-height:1.65">${esc(fvState.wrapUpInfo.summary)}</p>
+          <div class="tc-stats-bar">
+            <div class="tc-stat"><span>已完成</span><b>${fvState.wrapUpInfo.completedCount} 项</b></div>
+            <div class="tc-stat"><span>平静保留（未记错）</span><b>${fvState.wrapUpInfo.remainingCount} 项</b></div>
+            <div class="tc-stat"><span>误记错数</span><b>${fvState.wrapUpInfo.markedWrongCount}</b></div>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="solid-sm" data-fv-rebuild="1">开始新一轮预算</button>
+            <button type="button" class="ghost-sm" data-view-jump="today">返回今日时间轴</button>
+          </div>
+        </article>`;
+      } else if (!slot) {
+        stageHtml = `<article class="fv-card">
+          <h3>🎉 本轮预算词卡已全部完成</h3>
+          <p style="font-size:13.5px;color:var(--muted)">已完成 ${fvState.completedSlotIds.length} 项（已通过真实 FSRS 重新调度并保存）。可切到「隔日验证」或返回今日三科时间轴。</p>
+          <div class="btn-row">
+            <button type="button" class="solid-sm" data-fv-rebuild="1">再来一轮</button>
+            <button type="button" class="ghost-sm" data-view-jump="today">回今日时间轴</button>
+          </div>
+        </article>`;
+      } else {
+        const wObj = resolveDeckWordObj(slot.wordId);
+        const wText = wObj?.word || (slot.wordId.startsWith('w:') ? slot.wordId.slice(2) : slot.wordId);
+        const prompt = vve.getSingleSensePrompt(wObj || wText, slot.senseId, slot.verifyStage || 'exposure', { wordLookup: id => resolveDeckWordObj(id) });
+        const earlyOn = Boolean(state.vocab.earlyReviewPrefs?.[slot.wordId]?.active);
+        stageHtml = `<article class="fv-card" id="fv-active-card" data-slot-id="${esc(slot.slotId)}" data-word-id="${esc(slot.wordId)}" data-revealed="${fvState.revealed ? '1' : '0'}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="origin-badge official">${slot.slotType === 'review_with_verify' ? '到期复习 + 合并隔日验证（单槽）' : (slot.slotType === 'verify_only' ? '隔日验证' : (slot.slotType === 'review' ? '到期复习' : '预算新词'))}</span>
+            <span style="font-size:12.5px;color:var(--muted)">第 ${fvState.slotPos + 1} / ${ses.slots.length} 项 · 剩余预算 <strong id="fv-budget-clock">${esc(formatFastVocabRemainingMs(nowMs))}</strong></span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div class="fv-word" lang="en">${esc(prompt.word)}</div>
+            <div class="btn-row" style="margin:0">
+              <button type="button" class="ghost-sm" data-fv-speak="${esc(prompt.word)}">🔊 发音</button>
+              <button type="button" class="ghost-sm ${earlyOn ? 'active' : ''}" data-fv-early="${esc(slot.wordId)}" data-fv-early-w="${esc(prompt.word)}">${earlyOn ? '★ 已标想早点再练' : '☆ 想早点再练'}</button>
+            </div>
+          </div>
+          ${prompt.preReveal.sentenceEn ? `<div class="ctx-sentence-box" lang="en">${esc(prompt.preReveal.sentenceEn)}</div>` : ''}
+          ${slot.slotType === 'review_with_verify' && !fvState.revealed ? `<div class="field-row">
+            <label for="fv-merged-verify-input">📌 本卡合并隔日验证（选填，不看选项先回忆本句目标义）</label>
+            <input id="fv-merged-verify-input" class="ctx-input" placeholder="先写下或默想本句中的中文词义…">
+          </div>` : ''}
+          ${!fvState.revealed
+            ? `<div class="btn-row">
+                 <button type="button" class="solid-btn" id="btn-fv-reveal" style="flex:1">👁 我已尝试回忆 · 揭晓当前目标义项</button>
+                 <button type="button" class="ghost-btn" id="btn-fv-wrapup">⏱ 到点收尾</button>
+               </div>`
+            : `<div class="ctx-reveal-box">
+                 <div><strong>当前目标义项（${esc(prompt.pos || '语境')}）：</strong>${esc(prompt.postReveal.meaningZh || (wObj?.glosses?.[0] || ''))}</div>
+                 ${prompt.postReveal.collocation ? `<div><strong>搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : ''}
+                 ${prompt.postReveal.sentenceZh ? `<div><strong>句意：</strong>${esc(prompt.postReveal.sentenceZh)}</div>` : ''}
+                 ${prompt.postReveal.otherSensesCollapsed?.length ? `<details><summary>展开其他义项（${prompt.postReveal.otherSensesCollapsed.length} 项已折叠）</summary><div style="margin-top:6px;display:grid;gap:4px">${prompt.postReveal.otherSensesCollapsed.map(s => `<div><b>${esc(s.pos)}</b> ${esc(s.meaningZh)}</div>`).join('')}</div></details>` : ''}
+               </div>
+               <div class="fv-grade-grid">
+                 ${[1, 2, 3, 4].map(g => `<button type="button" class="fv-grade-btn g${g}" data-fv-grade="${g}"><b>${g} · ${esc(vve.GRADES_V2[g].short)}</b><small>${esc(vve.GRADES_V2[g].label)}</small></button>`).join('')}
+               </div>
+               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                 <span style="font-size:12px;color:var(--muted)">评前隐藏间隔，评后按真实 FSRS 调度；担心遗忘请点上方「☆ 想早点再练」。</span>
+                 <button type="button" class="ghost-sm" id="btn-fv-wrapup">⏱ 到点收尾（保留剩余不记错）</button>
+               </div>`}
+        </article>`;
+      }
+
+      bodyHtml = `<div class="tc-filter-bar">
+        <div class="chip-group" role="group" aria-label="时间预算选择">
+          <span style="font-size:12.5px;color:var(--muted);font-weight:700">本次时长预算：</span>${budgetBtns}
+        </div>
+        <span style="font-size:12px;color:var(--muted)">到期 ${ses.counts.dueReviews} · 合并验证 ${ses.counts.mergedVerifications} · 新词 ${ses.counts.newWords}（短时优先裁剪新词）</span>
+      </div>${lastBarHtml}${stageHtml}`;
+    } else if (fvState.mode === 'verify') {
+      const vItem = cohortItems[fvState.verifyPos] || null;
+      if (!vItem) {
+        bodyHtml = `<article class="fv-card">
+          <h3>✅ 今日无待测隔日验证队列</h3>
+          <p style="font-size:13.5px;color:var(--muted)">可随时在右侧「🧠 语境迁移」抽屉针对近期实学词或文章点选词进行陌生新句验证。</p>
+          <div class="btn-row"><button type="button" class="solid-sm" id="btn-fv-open-ctx-practice">🧠 打开语境迁移抽屉</button></div>
+        </article>`;
+      } else {
+        const wObj = resolveDeckWordObj(vItem.word || vItem.wordId);
+        const prompt = vve.getSingleSensePrompt(wObj || vItem.word || vItem.wordId, vItem.senseId, vItem.stage || 'day1', { wordLookup: id => resolveDeckWordObj(id) });
+        const pendingInfo = fvState.verifyPendingItem && fvState.verifyPendingItem.queueKey === vItem.queueKey ? fvState.verifyPendingItem : null;
+        bodyHtml = `<article class="fv-card" id="fv-verify-card">
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span class="origin-badge official">${vItem.stage === 'day7' ? '第 7 天抽测（可跳过）' : '隔日无选项陌生句验证（可跳过）'}</span>
+            <span style="font-size:12.5px;color:var(--muted)">第 ${fvState.verifyPos + 1} / ${cohortItems.length} 词 · 零 FSRS 改写 · 零额外扣时</span>
+          </div>
+          <div class="fv-word" lang="en">${esc(prompt.word)} <span style="font-size:15px;color:var(--muted)">${esc(prompt.pos)}</span></div>
+          <div class="ctx-sentence-box" lang="en">${esc(prompt.preReveal.sentenceEn)}</div>
+          <div class="field-row">
+            <label for="fv-verify-meaning">写下本句中的目标词义（无法精确机判的自由回答记「待核」，揭晓后可诚实自核）</label>
+            <input id="fv-verify-meaning" class="ctx-input" value="${esc(pendingInfo?.resp || '')}" placeholder="输入你回忆出的中文义…">
+          </div>
+          <div class="field-row">
+            <label for="fv-verify-cue">句中支持你判断的语境线索</label>
+            <input id="fv-verify-cue" class="ctx-input" value="${esc(pendingInfo?.cue || '')}" placeholder="选填：句中关键信号词…">
+          </div>
+          ${fvState.verifyLastResult ? `<div class="ctx-result-pill">${esc(fvState.verifyLastResult)}</div>` : ''}
+          ${pendingInfo ? `<div class="ctx-reveal-box">
+              <div><strong>目标义项（${esc(prompt.pos || '语境')}）：</strong>${esc(prompt.postReveal.meaningZh || (wObj?.glosses?.[0] || ''))}</div>
+              ${prompt.postReveal.sentenceZh ? `<div><strong>句意参考：</strong>${esc(prompt.postReveal.sentenceZh)}</div>` : ''}
+              ${prompt.postReveal.sentenceExplain ? `<div><strong>语境线索：</strong>${esc(prompt.postReveal.sentenceExplain)}</div>` : ''}
+            </div>
+            <div class="ctx-confirm-box" id="fv-verify-confirm-box">
+              <strong>🧭 请对照目标释义诚实确认本次回忆：</strong>
+              <div class="ctx-confirm-row">
+                <button type="button" class="ok-sm" data-fv-verify-confirm="firstTryHit">✅ 刚才想对了</button>
+                <button type="button" class="danger-sm" data-fv-verify-confirm="firstTryMiss">❌ 没想对</button>
+                <button type="button" class="ghost-sm" data-fv-verify-confirm="pending_review">⏸ 保持待核</button>
+              </div>
+            </div>`
+          : `<div class="btn-row">
+              <button type="button" class="solid-sm" data-fv-verify-act="submit">✅ 提交判定</button>
+              <button type="button" class="danger-sm" data-fv-verify-act="miss">❌ 没想起</button>
+              <button type="button" class="ghost-sm" data-fv-verify-act="skip">⏭ 跳过（不记错）</button>
+            </div>`}
+        </article>`;
+      }
+    } else {
+      const drillTypesHtml = Object.values(vve.DRILL_TYPES).map(dt =>
+        `<button type="button" class="filter-chip ${fvState.drillType === dt.id ? 'active' : ''}" data-fv-drill-type="${esc(dt.id)}">${esc(dt.label)}</button>`
+      ).join('');
+      const ds = fvState.drillSession;
+      let drillBody = '';
+      if (!ds) {
+        drillBody = `<article class="fv-card">
+          <h3>🎯 可选 3–5 分钟卡壳词微练</h3>
+          <p style="font-size:13.5px;color:var(--muted)">仅针对费力/卡壳词生成短练，绝不强迫熟词重复刷；随时可暂停退出并在刷新后继续，统计按题型单独记账并跨端同步。</p>
+          <div class="btn-row"><button type="button" class="solid-sm" id="btn-fv-start-drill">▶ 开始 3–5 分钟微练</button></div>
+        </article>`;
+      } else if (ds.status === 'completed') {
+        const st = ds.statsByType[ds.drillType] || { hit: 0, miss: 0, pending: 0, skipped: 0 };
+        const itemsReviewHtml = (ds.answers || []).map((a, i) => `
+          <div style="padding:7px 10px;border-radius:9px;background:var(--paper);border:1px solid var(--line);font-size:12.5px">
+            <strong>${i + 1}. ${esc(a.word || a.wordId)}</strong> · ${esc(a.outcomeLabel || a.label || vve.OUTCOME_LABELS?.[a.outcome] || a.outcome)}
+            ${a.feedback ? `<div style="color:var(--muted);margin-top:2px">${esc(a.feedback)}</div>` : ''}
+            ${a.targetSense ? `<div style="color:var(--green);margin-top:2px">目标：${esc(a.targetSense)}</div>` : ''}
+          </div>`).join('');
+        drillBody = `<article class="fv-card">
+          <h3>✅ 本组「${esc(ds.drillLabel)}」微练完成</h3>
+          <p style="font-size:14px">想对 ${st.hit} · 失误 ${st.miss} · 待核 ${st.pending} · 跳过 ${st.skipped}</p>
+          ${itemsReviewHtml ? `<div style="display:grid;gap:6px">${itemsReviewHtml}</div>` : ''}
+          <div class="btn-row"><button type="button" class="solid-sm" id="btn-fv-start-drill">再练一组</button></div>
+        </article>`;
+      } else if (ds.status === 'paused') {
+        drillBody = `<article class="fv-card">
+          <h3>⏸ 微练已暂停（进度 ${ds.pos}/${ds.items.length} · 刷新页面也会保留）</h3>
+          <div class="btn-row">
+            <button type="button" class="solid-sm" id="btn-fv-resume-drill">▶ 继续微练</button>
+            <button type="button" class="ghost-sm" id="btn-fv-reset-drill">退出微练</button>
+          </div>
+        </article>`;
+      } else {
+        const curItem = ds.items[ds.pos];
+        const fbHtml = fvState.drillLastOutcome
+          ? `<div class="ctx-reveal-box" id="fv-drill-feedback">
+              <div><strong>上一题反馈：</strong>${esc(fvState.drillLastOutcome.outcomeLabel || fvState.drillLastOutcome.label || vve.OUTCOME_LABELS?.[fvState.drillLastOutcome.outcome] || fvState.drillLastOutcome.outcome)}${fvState.drillLastOutcome.feedback ? ` · ${esc(fvState.drillLastOutcome.feedback)}` : ''}</div>
+              ${fvState.drillLastOutcome.targetSense ? `<div><strong>目标义/答案：</strong>${esc(fvState.drillLastOutcome.targetSense)}</div>` : ''}
+              ${fvState.drillLastOutcome.targetClue ? `<div><strong>关键线索：</strong>${esc(fvState.drillLastOutcome.targetClue)}</div>` : ''}
+            </div>`
+          : '';
+        drillBody = `<article class="fv-card">
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span class="origin-badge official">${esc(ds.drillLabel)} · 第 ${ds.pos + 1}/${ds.items.length} 题</span>
+            <button type="button" class="ghost-sm" id="btn-fv-pause-drill">⏸ 暂停/稍后继续</button>
+          </div>
+          ${fbHtml}
+          <p style="font-size:13px;color:var(--muted)">${esc(curItem.instruction)}</p>
+          <div class="ctx-sentence-box" lang="en">${esc(curItem.promptText)}</div>
+          <input id="fv-drill-input" class="ctx-input" placeholder="输入答案或语境线索…">
+          <div class="btn-row">
+            <button type="button" class="solid-sm" data-fv-drill-ans="submit">✅ 提交本题</button>
+            <button type="button" class="ghost-sm" data-fv-drill-ans="skip">⏭ 跳过</button>
+          </div>
+        </article>`;
+      }
+      bodyHtml = `<div class="chip-group">${drillTypesHtml}</div>${drillBody}`;
+    }
+
+    return `<div class="scroll-view fv-wrap" id="fast-vocab-root">${headerHtml}${bodyHtml}</div>`;
+  }
+
+  function renderVocabFourGradeAnalyticsSection() {
+    const vve = window.VocabVerifyEngine;
+    if (!vve) return '';
+    const metrics = vve.analyzeFourGradeMetrics(state.vocab.events || [], {
+      senseEvidence: state.vocab.senseEvidence,
+      verifyQueue: state.vocab.verifyQueue,
+      microDrillEvents: state.vocab.microDrillEvents || [],
+      windowLabel: '全部记录',
+    });
+    const cohort = vve.buildVerificationCohort({
+      cards: state.vocab.cards,
+      events: state.vocab.events,
+      senseEvidence: state.vocab.senseEvidence,
+      verifyQueue: state.vocab.verifyQueue,
+      wordLookup: id => resolveDeckWordObj(id),
+      nowMs: window.TodayCourseView?.getNowMs?.() ?? Date.now(),
+      maxDaily: 5,
+    });
+    const topCard = vve.buildTopActionableCard(metrics, cohort);
+
+    const bucketOrder = [
+      metrics.buckets.objectiveFirstAttempt,
+      metrics.buckets.choiceRecognition,
+      metrics.buckets.listeningDisambig,
+      metrics.buckets.spelling,
+      metrics.buckets.contextSense,
+      metrics.buckets.sameDayRelearn,
+      metrics.buckets.nextDayVerify,
+      metrics.buckets.day7Verify,
+    ];
+
+    return `<div class="ana-grid">
+      <section class="ana-card hero" id="ana-four-grade-card">
+        <h3>📊 词卡四档诚实统计与隔日验证 <small>0 分母显示「暂无样本」· relearn 不混入复习分母</small></h3>
+        <div class="lc-brief-banner" style="margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">
+          <span>🎯 <strong>${esc(topCard.headline)}</strong></span>
+          <button type="button" class="solid-sm" id="btn-ana-start-verify">${esc(topCard.buttonLabel)}</button>
+        </div>
+        <div class="fv-analytics-grid">
+          <div class="fv-metric-tile">
+            <small>自评想起率（含费力 g≥2）</small>
+            <b>${esc(metrics.selfRatedRecallInclHard.display)}</b>
+            <small>不含旧版「模糊」与 relearn</small>
+          </div>
+          <div class="fv-metric-tile">
+            <small>顺利想起率（g≥3）</small>
+            <b>${esc(metrics.smoothRecallGte3.display)}</b>
+            <small>正常/轻松独立想对</small>
+          </div>
+          <div class="fv-metric-tile">
+            <small>费力想起占比（g==2）</small>
+            <b>${esc(metrics.hardShareG2.display)}</b>
+            <small>同日 1→2 提升 ${metrics.sameDayPromoted1To2.count} 词（不计隔日已记住）</small>
+          </div>
+        </div>
+        ${metrics.legacyInfo?.note ? `<p style="margin-top:8px;font-size:12px;color:var(--amber)">⚠️ ${esc(metrics.legacyInfo.note)}</p>` : ''}
+        <div class="fv-analytics-grid" style="margin-top:10px">
+          ${bucketOrder.map(b => `<div class="fv-metric-tile">
+            <small>${esc(b.label)}</small>
+            <b style="font-size:16px">${esc(b.display)}</b>
+            <small>${b.pendingCount ? `待核 ${b.pendingCount}` : ''}${b.untestedCount ? ` 未测 ${b.untestedCount}` : ''}</small>
+          </div>`).join('')}
+        </div>
+      </section>
+    </div>`;
+  }
+
   function setView(next) {
+    if (isTaskClosedBookLocked() && LOCKED_TASK_VIEWS.has(next)) {
+      toast('🔒 闭卷检测锁定期间已禁用词卡/题库/实验/错题/生词页签；完成或解除闭卷后恢复');
+      return;
+    }
     const prev = view;
+    if (prev === 'studio') captureArticleScrollAnchor();
     if (prev === 'listening' && next !== 'listening') window.ListeningStudio?.stopPlayback();
+    if (prev === 'fastvocab' && next !== 'fastvocab') stopFastVocabTimer();
     if (next === 'mistakes' && document.body.classList.contains('phone-listen-mode')) {
       mistakeSource = 'LISTENING';
     }
     view = next;
     if (prev === 'studio' || next === 'studio') saveReadingDraft();
+    closeTopToolsMenu();
     closeAndClearWordPop();
     hideSelBar();
     document.querySelectorAll('.top-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === next)));
+    applyWorkspaceLayout({ preserveOverlay: true });
     render();
   }
 
   function render() {
     updateBadges();
-    if (view === 'today') mainEl.innerHTML = window.TodayCourseView ? window.TodayCourseView.render() : '<div class="scroll-view"><p class="empty-box">今日课程模块未加载</p></div>';
+    applyWorkspaceLayout({ preserveOverlay: true });
+    if (view === 'today') mainEl.innerHTML = window.TodayCourseView ? window.TodayCourseView.render() : '<div class="scroll-view"><p class="empty-box">今日学习模块未加载</p></div>';
+    else if (view === 'fastvocab') {
+      mainEl.innerHTML = renderFastVocab();
+      startFastVocabTimer();
+    }
     else if (view === 'lab') {
       mainEl.innerHTML = '<div class="scroll-view"><div id="lab-mount"></div></div>';
       const mountEl = document.getElementById('lab-mount');
@@ -4174,11 +6379,16 @@
       else if (mountEl) mountEl.innerHTML = '<p class="empty-box">机制实验模块未加载</p>';
     }
     else if (view === 'library') mainEl.innerHTML = renderLibrary();
-    else if (view === 'studio') { mainEl.innerHTML = renderStudio(); startTimerTick(); }
+    else if (view === 'studio') {
+      mainEl.innerHTML = renderStudio();
+      startTimerTick();
+      bindStudioScrollAnchorTracker();
+    }
     else if (view === 'listening') mainEl.innerHTML = window.ListeningStudio ? window.ListeningStudio.render() : '<div class="scroll-view"><p class="empty-box">听力模块未加载</p></div>';
     else if (view === 'mistakes') mainEl.innerHTML = renderMistakes();
     else if (view === 'vocab') mainEl.innerHTML = renderVocabManager();
     else mainEl.innerHTML = renderAnalytics();
+    applyClosedBookLockdown();
   }
 
   // ---- Built-in Grammar Quick Reference (Tenses, Voices, Negation & Long Sentences) ----
@@ -4817,6 +7027,7 @@
     const evSel = document.getElementById('sel-ev-q');
     const addPhraseBtn = document.getElementById('sel-add-phrase');
     const addWritingBtn = document.getElementById('sel-add-writing');
+    const ctxPracticeBtn = document.getElementById('sel-context-practice');
 
     if (inStudio && p && evGroup && evSel) {
       const qs = p.questions || [];
@@ -4829,6 +7040,7 @@
     }
     if (addPhraseBtn) addPhraseBtn.hidden = !allowPhraseCollect;
     if (addWritingBtn) addWritingBtn.hidden = !allowPhraseCollect;
+    if (ctxPracticeBtn) ctxPracticeBtn.hidden = !allowPhraseCollect || isClosedBookLockedNow();
 
     pendingSelection = { phrase: raw, sentence, paraNo, sid, startOffset, endOffset };
 
@@ -5039,9 +7251,35 @@
 
   // ---- Global Event Listeners ----
   document.querySelectorAll('.top-tab').forEach(b => b.addEventListener('click', () => {
-    if (b.dataset.view === view) return;
-    setView(b.dataset.view);
+    const targetView = b.dataset.view;
+    if (b.disabled || (isTaskClosedBookLocked() && LOCKED_TASK_VIEWS.has(targetView))) {
+      toast('🔒 闭卷检测锁定期间已禁用该页签，完成或解除闭卷后恢复');
+      return;
+    }
+    if (targetView === view) return;
+    setView(targetView);
   }));
+  document.getElementById('closed-book-pill')?.addEventListener('click', () => {
+    if (view !== 'today') setView('today');
+    toast('🔒 闭卷锁定中：如需提前交卷可在今日主卡点「解除闭卷锁定」');
+  });
+  document.getElementById('file-mode-pill')?.addEventListener('click', () => {
+    setView('analytics');
+    requestAnimationFrame(() => document.getElementById('file-honest-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  });
+  document.getElementById('btn-top-tools')?.addEventListener('click', e => {
+    e.stopPropagation();
+    if (isClosedBookLockedNow()) {
+      toast('🔒 闭卷锁定期间暂不可打开图文陪练/写作语料工具');
+      return;
+    }
+    const menu = document.getElementById('top-tools-menu');
+    const btn = document.getElementById('btn-top-tools');
+    if (!menu) return;
+    const willOpen = menu.hidden;
+    menu.hidden = !willOpen;
+    if (btn) btn.setAttribute('aria-expanded', String(willOpen));
+  });
   document.getElementById('btn-quick-sync').addEventListener('click', () => { markSop('synced'); syncWithGitHub(false); });
   function launchAppDeepLink(schemeUrl, fallbackToast) {
     let leftPage = false;
@@ -5081,28 +7319,43 @@
   }
 
   function returnToVocabApp() {
+    if (isTaskClosedBookLocked()) {
+      toast('🔒 闭卷检测锁定期间暂不切出至词卡 App');
+      return;
+    }
     launchAppDeepLink(
       'cet6cards://open',
-      '如未自动跳回，请先将词卡 App 升级至 v3.10.2，或直接上滑切换回词卡 App'
+      '如未自动跳回，请先将词卡 App 升级至 v4.4.0，或直接上滑切换回词卡 App'
     );
   }
 
   function openStudyNoteApp() {
     launchAppDeepLink(
       'studynote://open',
-      '如未自动打开 StudyNote，请先安装/升级至 v1.0.1，或在「学情与同步」直接下载'
+      '如未自动打开 StudyNote，请先安装/升级至 v2.2.0，或在「学情与同步」直接下载'
     );
   }
 
   document.getElementById('btn-return-vocab')?.addEventListener('click', returnToVocabApp);
   document.getElementById('btn-phone-return-vocab')?.addEventListener('click', returnToVocabApp);
   document.getElementById('btn-open-studynote-top')?.addEventListener('click', openStudyNoteApp);
-  document.getElementById('btn-live-coach-top')?.addEventListener('click', () => openLiveCoachModal());
+  document.getElementById('btn-live-coach-top')?.addEventListener('click', () => {
+    closeTopToolsMenu();
+    if (isClosedBookLockedNow()) { toast('🔒 闭卷锁定期间禁用图文陪练'); return; }
+    openLiveCoachModal();
+  });
   document.getElementById('btn-phone-live-coach')?.addEventListener('click', () => openLiveCoachModal());
-  document.getElementById('btn-essay-top')?.addEventListener('click', () => openEssayModal('sk1'));
+  document.getElementById('btn-essay-top')?.addEventListener('click', () => {
+    closeTopToolsMenu();
+    if (isClosedBookLockedNow()) { toast('🔒 闭卷锁定期间禁用写作语料'); return; }
+    openEssayModal('sk1');
+  });
   document.getElementById('btn-phone-essay')?.addEventListener('click', () => openEssayModal('sk1'));
-  document.getElementById('btn-grammar-top').addEventListener('click', () => openGrammarModal('tense'));
-  document.getElementById('btn-tour').addEventListener('click', startTour);
+  document.getElementById('btn-grammar-top').addEventListener('click', () => {
+    if (isClosedBookLockedNow()) { toast('🔒 闭卷锁定期间禁用语法速查'); return; }
+    openGrammarModal('tense');
+  });
+  document.getElementById('btn-tour').addEventListener('click', () => { closeTopToolsMenu(); startTour(); });
   document.getElementById('btn-invite-go').addEventListener('click', startTour);
   document.getElementById('btn-invite-skip').addEventListener('click', dismissInvite);
   document.getElementById('btn-tour-skip').addEventListener('click', () => finishTour(false));
@@ -5111,7 +7364,170 @@
     if (tourStep + 1 < TOUR_STEPS.length) { tourStep++; renderTourStep(); }
     else finishTour(true);
   });
-  window.addEventListener('resize', () => { if (tourActive) positionTourStep(); hideSelBar(); });
+  // Resize / Orientation / Split-Screen Handler — PRESERVES scroll anchor, drafts, strokes & reveal state (NEVER re-renders or double-scores!)
+  let resizeRaf = 0;
+  function handleAdaptiveViewportResize() {
+    if (tourActive) positionTourStep();
+    hideSelBar();
+    const savedAnchor = view === 'studio' ? { ...articleScrollAnchor } : null;
+    applyWorkspaceLayout();
+    if (resizeRaf) cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      if (savedAnchor && view === 'studio') restoreArticleScrollAnchor(savedAnchor);
+      if (devicePrefs.rightDrawerTab === 'scratchpad') redrawScratchpad();
+    });
+  }
+  window.addEventListener('resize', handleAdaptiveViewportResize);
+  window.addEventListener('orientationchange', handleAdaptiveViewportResize);
+
+  // Left Rail & Right Drawer Controls (Device-Local UI Prefs ONLY!)
+  document.getElementById('btn-toggle-left-rail')?.addEventListener('click', () => toggleLeftRail());
+  document.getElementById('btn-rail-close')?.addEventListener('click', () => toggleLeftRail(false));
+  document.getElementById('btn-rail-width')?.addEventListener('click', () => {
+    const order = ['narrow', 'std', 'wide'];
+    const idx = order.indexOf(devicePrefs.railWidthPreset);
+    devicePrefs.railWidthPreset = order[(idx + 1) % order.length];
+    saveDevicePrefs();
+    applyWorkspaceLayout({ preserveOverlay: true });
+    toast(`侧栏宽度已切为：${devicePrefs.railWidthPreset === 'narrow' ? '窄' : devicePrefs.railWidthPreset === 'wide' ? '宽' : '标准'}（仅本机保存）`);
+  });
+  document.getElementById('btn-toggle-right-drawer')?.addEventListener('click', () => toggleRightDrawer());
+  document.getElementById('btn-drawer-close')?.addEventListener('click', () => closeRightDrawer());
+  document.getElementById('hub-backdrop')?.addEventListener('click', () => {
+    mobileLeftOverlayOpen = false;
+    mobileRightOverlayOpen = false;
+    applyWorkspaceLayout({ preserveOverlay: true });
+  });
+  document.querySelectorAll('.drawer-tab').forEach(b => {
+    b.addEventListener('click', () => setRightDrawerTab(b.dataset.drawerTab));
+  });
+
+  document.getElementById('hub-left-rail-body')?.addEventListener('click', e => {
+    if (window.TodayCourseView?.handleClick(e)) return;
+    const jumpBtn = e.target.closest('[data-view-jump]');
+    if (jumpBtn) {
+      if (computeLayoutTier() !== 'wide') mobileLeftOverlayOpen = false;
+      applyWorkspaceLayout({ preserveOverlay: true });
+      setView(jumpBtn.dataset.viewJump);
+    }
+  });
+  document.getElementById('hub-left-rail-body')?.addEventListener('change', e => {
+    window.TodayCourseView?.handleChange?.(e);
+  });
+
+  // Right Drawer Interactive Handlers (Context Practice + Nuance + StudyNote Locator)
+  document.getElementById('hub-drawer-body')?.addEventListener('input', e => {
+    if (e.target.id === 'ctx-meaning-input' || e.target.id === 'ctx-cue-input') {
+      const mVal = document.getElementById('ctx-meaning-input')?.value ?? '';
+      const cVal = document.getElementById('ctx-cue-input')?.value ?? '';
+      saveContextDraftInput(mVal, cVal);
+    }
+  });
+  document.getElementById('hub-drawer-body')?.addEventListener('change', e => {
+    if (e.target.id === 'ctx-word-select' && e.target.value) {
+      // Clear stale articleQuote when switching to another word in dropdown!
+      openContextPractice({ word: e.target.value, passageId: ctxPractice.passageId, articleQuote: '', useArticleQuote: false, taskId: ctxPractice.taskId });
+    }
+  });
+  document.getElementById('hub-drawer-body')?.addEventListener('click', e => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.ctxPickSense) {
+      ctxPractice.senseId = btn.dataset.ctxPickSense;
+      ctxPractice.revealed = false;
+      ctxPractice.sawAnswerFirst = false;
+      ctxPractice.lastResult = null;
+      ctxPractice.lastEventId = null;
+      renderContextDrawerPanel();
+      return;
+    }
+    if (btn.dataset.ctxUseArticle) {
+      ctxPractice.useArticleQuote = true;
+      ctxPractice.revealed = false;
+      ctxPractice.sawAnswerFirst = false;
+      ctxPractice.lastResult = null;
+      ctxPractice.lastEventId = null;
+      renderContextDrawerPanel();
+      return;
+    }
+    if (btn.dataset.ctxStage) {
+      ctxPractice.useArticleQuote = false;
+      ctxPractice.stage = btn.dataset.ctxStage;
+      ctxPractice.revealed = false;
+      ctxPractice.sawAnswerFirst = false;
+      ctxPractice.lastResult = null;
+      ctxPractice.lastEventId = null;
+      renderContextDrawerPanel();
+      return;
+    }
+    if (btn.dataset.ctxConfirm) {
+      confirmContextPendingOutcome(btn.dataset.ctxConfirm);
+      return;
+    }
+    if (btn.id === 'btn-ctx-reveal') {
+      if (!ctxPractice.lastResult) ctxPractice.sawAnswerFirst = true;
+      ctxPractice.revealed = true;
+      renderContextDrawerPanel();
+      return;
+    }
+    if (btn.id === 'btn-ctx-submit') { submitContextPractice('submit'); return; }
+    if (btn.id === 'btn-ctx-miss') { submitContextPractice('miss'); return; }
+    if (btn.id === 'btn-ctx-skip') { submitContextPractice('skip'); return; }
+    if (btn.dataset.ctxConflictAdopt !== undefined) {
+      const dk = getContextDraftKey();
+      const draft = state.studyHub?.drafts?.[dk];
+      const idx = Number(btn.dataset.ctxConflictAdopt);
+      const conflict = draft?.conflicts?.[idx];
+      if (draft && conflict) {
+        draft.text = conflict.text;
+        draft.updatedAt = Date.now();
+        draft.conflicts.splice(idx, 1);
+        saveState();
+        markDirty('draft-conflict-resolve');
+        renderContextDrawerPanel();
+        toast('✓ 已采用另一台设备的草稿内容');
+      }
+      return;
+    }
+    if (btn.dataset.ctxConflictMerge !== undefined) {
+      const dk = getContextDraftKey();
+      const draft = state.studyHub?.drafts?.[dk];
+      const idx = Number(btn.dataset.ctxConflictMerge);
+      const conflict = draft?.conflicts?.[idx];
+      if (draft && conflict) {
+        draft.text = [draft.text, conflict.text].filter(Boolean).join(' / ');
+        draft.updatedAt = Date.now();
+        draft.conflicts.splice(idx, 1);
+        saveState();
+        markDirty('draft-conflict-merge');
+        renderContextDrawerPanel();
+        toast('✓ 已合并两份离线草稿文本');
+      }
+      return;
+    }
+    if (btn.id === 'btn-nuance-to-ctx') {
+      openContextPractice({ word: ctxPractice.word, senseId: ctxPractice.senseId });
+      return;
+    }
+    if (btn.dataset.nuancePracticeSense) {
+      openContextPractice({ word: ctxPractice.word, senseId: btn.dataset.nuancePracticeSense });
+      return;
+    }
+    if (btn.id === 'btn-drawer-open-sn-root') { openStudyNoteApp(); return; }
+    if (btn.dataset.drawerLaunchUri) {
+      openExternalAppUri(btn.dataset.drawerLaunchUri, '如未自动打开 StudyNote，请按上方定位路径手动翻页或使用平板分屏');
+      return;
+    }
+    if (btn.dataset.drawerCopyLoc) {
+      copyTextReliable(btn.dataset.drawerCopyLoc).then(() => toast('📋 已复制 StudyNote 定位串')).catch(() => toast('复制失败，请手动复制'));
+      return;
+    }
+    if (btn.dataset.drawerOpenLab) {
+      if (isClosedBookLockedNow()) { toast('🔒 闭卷锁定期间不打开机制实验'); return; }
+      openLab(btn.dataset.drawerOpenLab, btn.dataset.drawerLabDate || '');
+    }
+  });
 
   document.getElementById('btn-theme').addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -5285,6 +7701,18 @@
       renderKeepStudioScroll();
     }
   });
+  document.getElementById('sel-context-practice')?.addEventListener('click', () => {
+    if (!pendingSelection) return;
+    if (isClosedBookLockedNow()) {
+      hideSelBar();
+      toast('🔒 闭卷模式交卷前禁用语境迁移练习');
+      return;
+    }
+    const { phrase, sentence } = pendingSelection;
+    hideSelBar();
+    window.getSelection()?.removeAllRanges();
+    openContextPractice({ word: phrase, passageId: currentPassageId || '', articleQuote: sentence || phrase });
+  });
   document.getElementById('sel-add-phrase').addEventListener('click', () => {
     if (!pendingSelection) return;
     if (view === 'studio' && isLookupBlockedNow(pendingSelection.phrase).blocked) {
@@ -5335,12 +7763,14 @@
       return;
     }
     if (e.key === 'Escape') {
+      closeTopToolsMenu();
       if (!wordPop.hidden) closeAndClearWordPop();
       if (!selBar.hidden) hideSelBar();
       if (evidenceTargetQ != null) { evidenceTargetQ = null; renderKeepStudioScroll(); }
     }
   });
   document.addEventListener('click', e => {
+    if (!e.target.closest('#top-tools-wrap')) closeTopToolsMenu();
     if (!wordPop.hidden && !e.target.closest('#word-pop') && !e.target.closest('.tok')) closeAndClearWordPop();
     if (!selBar.hidden && !e.target.closest('#sel-bar') && !e.target.closest('.para, .lt-transcript')) hideSelBar();
   });
@@ -5348,6 +7778,12 @@
   document.getElementById('pop-speak-uk').addEventListener('click', () => activePopWord && speakWord(activePopWord.entry.word, 'en-GB'));
   document.getElementById('pop-speak-us').addEventListener('click', () => activePopWord && speakWord(activePopWord.entry.word, 'en-US'));
   document.getElementById('pop-collect').addEventListener('click', () => { markSop('collected'); collectWord(false); });
+  document.getElementById('pop-context-practice')?.addEventListener('click', () => {
+    if (!activePopWord) return;
+    const { entry, sentence } = activePopWord;
+    closeAndClearWordPop();
+    openContextPractice({ word: entry.word, passageId: currentPassageId || '', articleQuote: sentence || '' });
+  });
   document.getElementById('pop-writing').addEventListener('click', () => { markSop('collected'); collectWord(true); });
 
   // Essay 30-min countdown timer & SW update bar listeners
@@ -5503,7 +7939,25 @@
         }
         return;
       }
-      if (btn.id === 'btn-grammar-studio') { openGrammarModal('tense'); return; }
+      if (btn.dataset.studioSplit) {
+        const nextPane = btn.dataset.studioSplit === 'questions' ? 'questions' : 'article';
+        if (studioSplitPane === 'article' && nextPane === 'questions') captureArticleScrollAnchor();
+        studioSplitPane = nextPane;
+        const wrap = mainEl.querySelector('.studio-wrap');
+        if (wrap) wrap.dataset.splitPane = studioSplitPane;
+        mainEl.querySelectorAll('[data-studio-split]').forEach(b => {
+          const on = b.dataset.studioSplit === studioSplitPane;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-selected', String(on));
+        });
+        if (studioSplitPane === 'article') requestAnimationFrame(() => restoreArticleScrollAnchor());
+        return;
+      }
+      if (btn.id === 'btn-grammar-studio') {
+        if (isClosedBookLockedNow()) { toast('🔒 闭卷锁定期间禁用语法速查'); return; }
+        openGrammarModal('tense');
+        return;
+      }
       if (btn.dataset.sopStep) {
         const s = Number(btn.dataset.sopStep);
         const att = currentAttempt();
@@ -5717,11 +8171,184 @@
         return;
       }
       if (btn.id === 'btn-rguide-sync') { markSop('synced'); syncWithGitHub(false); return; }
+      if (btn.id === 'btn-studio-context-practice') {
+        openContextPractice({ passageId: currentPassageId || '' });
+        return;
+      }
       if (btn.id === 'mode-lookup') { highlightMode = false; renderKeepStudioScroll(); return; }
       if (btn.id === 'mode-hl') { highlightMode = true; evidenceTargetQ = null; closeAndClearWordPop(); hideSelBar(); renderKeepStudioScroll(); return; }
-      if (btn.id === 'font-dec') { fontSize = Math.max(14, fontSize - 2); renderKeepStudioScroll(); return; }
-      if (btn.id === 'font-inc') { fontSize = Math.min(26, fontSize + 2); renderKeepStudioScroll(); return; }
+      if (btn.id === 'font-dec') { fontSize = Math.max(14, fontSize - 2); devicePrefs.fontSize = fontSize; saveDevicePrefs(); renderKeepStudioScroll(); return; }
+      if (btn.id === 'font-inc') { fontSize = Math.min(26, fontSize + 2); devicePrefs.fontSize = fontSize; saveDevicePrefs(); renderKeepStudioScroll(); return; }
       if (btn.id === 'btn-submit-passage') { submitCurrentPassage(); return; }
+
+      // Full-Screen Fast Vocab Mode Handlers
+      if (btn.dataset.fvMode) { fvState.mode = btn.dataset.fvMode; render(); return; }
+      if (btn.dataset.fvBudget) {
+        fvState.budgetMinutes = Number(btn.dataset.fvBudget) || 20;
+        devicePrefs.vocabBudgetMinutes = fvState.budgetMinutes;
+        saveDevicePrefs();
+        ensureFastVocabSession(true);
+        render();
+        return;
+      }
+      if (btn.dataset.fvRebuild) { ensureFastVocabSession(true); render(); return; }
+      if (btn.dataset.fvSpeak) { speakWord(btn.dataset.fvSpeak, 'en-US'); return; }
+      if (btn.dataset.fvEarly) { toggleFastVocabEarlyPref(btn.dataset.fvEarly, btn.dataset.fvEarlyW || ''); return; }
+      if (btn.id === 'btn-fv-reveal') { fvState.revealed = true; renderKeepScroll(); return; }
+      if (btn.dataset.fvGrade) { rateFastVocabCard(Number(btn.dataset.fvGrade)); return; }
+      if (btn.id === 'btn-fv-undo') { undoLastFastVocabAction(); return; }
+      if (btn.id === 'btn-fv-wrapup') {
+        if (window.VocabVerifyEngine && fvState.session) {
+          fvState.wrapUpInfo = window.VocabVerifyEngine.wrapUpAtBudgetLimit(fvState.session, fvState.completedSlotIds);
+          render();
+        }
+        return;
+      }
+      if (btn.id === 'btn-fv-open-ctx-practice' || btn.id === 'btn-fv-open-ctx-warrant') {
+        openContextPractice({});
+        return;
+      }
+      if (btn.dataset.fvVerifyConfirm) {
+        const pInfo = fvState.verifyPendingItem;
+        if (pInfo && pInfo.eventId) {
+          const res = applyPendingVerificationConfirm(pInfo.eventId, btn.dataset.fvVerifyConfirm);
+          fvState.verifyLastResult = `${pInfo.word}：${res.label}`;
+          fvState.verifyPendingItem = null;
+          fvState.verifyPos++;
+          saveState();
+          markDirty('fastvocab-verify-confirm');
+          toast(`✓ ${pInfo.word} 已确认：${res.label}（本机待同步）`);
+          render();
+        }
+        return;
+      }
+      if (btn.dataset.fvVerifyAct) {
+        const vve = window.VocabVerifyEngine;
+        const item = fvState.verifyCohort?.items?.[fvState.verifyPos];
+        if (vve && item) {
+          const wObj = resolveDeckWordObj(item.word || item.wordId);
+          const prompt = vve.getSingleSensePrompt(wObj || item.word || item.wordId, item.senseId, item.stage || 'day1', { wordLookup: id => resolveDeckWordObj(id) });
+          const resp = document.getElementById('fv-verify-meaning')?.value || '';
+          const cue = document.getElementById('fv-verify-cue')?.value || '';
+          const act = btn.dataset.fvVerifyAct;
+          const graded = act === 'miss'
+            ? vve.gradeOptionlessResponse(prompt, resp, { selfMarkedMiss: true })
+            : (act === 'skip' ? vve.gradeOptionlessResponse(prompt, resp, { skipped: true }) : vve.gradeOptionlessResponse(prompt, resp));
+          const nowMs = window.TodayCourseView?.getNowMs?.() ?? Date.now();
+          const evId = `sv:${prompt.senseId}:${item.stage || 'day1'}:${nowMs}:${Math.random().toString(36).slice(2, 6)}`;
+          const res = vve.recordVerificationAttempt(
+            { senseEvidence: state.vocab.senseEvidence, verifyQueue: state.vocab.verifyQueue },
+            {
+              eventId: evId,
+              queueKey: item.queueKey,
+              wordId: prompt.wordId,
+              word: prompt.word,
+              senseId: prompt.senseId,
+              pos: prompt.pos,
+              meaningZh: prompt.postReveal.meaningZh,
+              stage: item.stage || 'day1',
+              outcome: graded.outcome,
+              sawAnswerFirst: false,
+              responseText: resp,
+              cueText: cue,
+              sentenceId: prompt.sentenceId,
+              device: currentDeviceId(),
+              at: nowMs,
+            }
+          );
+          if (res.applied) {
+            state.vocab.senseEvidence = res.senseEvidence;
+            state.vocab.verifyQueue = res.verifyQueue;
+            fvState.verifyLastResult = `${prompt.word}：${graded.label}`;
+            if (graded.outcome === 'pending_review') {
+              fvState.verifyPendingItem = { queueKey: item.queueKey, eventId: evId, word: prompt.word, resp, cue };
+              toast(`👁 已揭晓「${prompt.word}」目标义，请诚实自核是否想对`);
+            } else {
+              fvState.verifyPendingItem = null;
+              fvState.verifyPos++;
+              toast(`✓ ${prompt.word} 已记录：${graded.label}（本机待同步）`);
+            }
+            saveState();
+            markDirty('fastvocab-verify');
+            render();
+          }
+        }
+        return;
+      }
+      if (btn.dataset.fvDrillType) {
+        fvState.drillType = btn.dataset.fvDrillType;
+        fvState.drillSession = null;
+        fvState.drillLastOutcome = null;
+        saveLocalSessions();
+        render();
+        return;
+      }
+      if (btn.id === 'btn-fv-start-drill') {
+        const vve = window.VocabVerifyEngine;
+        if (vve) {
+          const cohortIds = (fvState.verifyCohort?.items || []).map(x => ({ wordId: x.wordId, senseId: x.senseId }));
+          const stuckIds = cohortIds.length ? cohortIds : vve.listSenseBankWords().slice(0, 5).map(w => `w:${w}`);
+          fvState.drillSession = vve.createMicroDrillSession({
+            drillType: fvState.drillType,
+            stuckWordIds: stuckIds,
+            cards: state.vocab.cards,
+            wordLookup: id => resolveDeckWordObj(id),
+            maxItems: 5,
+            maxMinutes: 5,
+            nowMs: window.TodayCourseView?.getNowMs?.() ?? Date.now(),
+          });
+          fvState.drillLastOutcome = null;
+          saveLocalSessions();
+          render();
+        }
+        return;
+      }
+      if (btn.id === 'btn-fv-pause-drill') {
+        if (window.VocabVerifyEngine && fvState.drillSession) {
+          fvState.drillSession = window.VocabVerifyEngine.pauseMicroDrill(fvState.drillSession, window.TodayCourseView?.getNowMs?.() ?? Date.now());
+          saveLocalSessions();
+          render();
+        }
+        return;
+      }
+      if (btn.id === 'btn-fv-resume-drill') {
+        if (window.VocabVerifyEngine && fvState.drillSession) {
+          fvState.drillSession = window.VocabVerifyEngine.resumeMicroDrill(fvState.drillSession, window.TodayCourseView?.getNowMs?.() ?? Date.now());
+          saveLocalSessions();
+          render();
+        }
+        return;
+      }
+      if (btn.id === 'btn-fv-reset-drill') {
+        fvState.drillSession = null;
+        fvState.drillLastOutcome = null;
+        saveLocalSessions();
+        render();
+        return;
+      }
+      if (btn.dataset.fvDrillAns) {
+        const vve = window.VocabVerifyEngine;
+        if (vve && fvState.drillSession) {
+          const resp = document.getElementById('fv-drill-input')?.value || '';
+          fvState.drillSession = vve.answerMicroDrill(fvState.drillSession, {
+            responseText: resp,
+            skipped: btn.dataset.fvDrillAns === 'skip',
+            at: window.TodayCourseView?.getNowMs?.() ?? Date.now(),
+          });
+          const latest = fvState.drillSession.answers?.[fvState.drillSession.answers.length - 1];
+          const fbObj = fvState.drillSession.lastFeedback || latest || null;
+          if (latest) {
+            state.vocab.microDrillEvents ||= [];
+            state.vocab.microDrillEvents.push({ ...latest, device: currentDeviceId() });
+            fvState.drillLastOutcome = fbObj;
+            saveState();
+            markDirty('micro-drill-answer');
+          }
+          saveLocalSessions();
+          render();
+        }
+        return;
+      }
       if (btn.dataset.spAddWord) {
         if (!currentAttempt()) return;
         addWordRecord(btn.dataset.spAddWord, btn.dataset.spAddGloss || '', '', false);
@@ -5736,6 +8363,7 @@
         const draft = activeDraftForCurrent();
         if (!draft || currentAttempt()) return;
         const qNo = Number(btn.dataset.chooseQ);
+        activeQuestionId = qNo;
         const optIdx = Number(btn.dataset.chooseOpt);
         const prevOpt = draft.answers[qNo];
         if (prevOpt === optIdx) return;
@@ -5936,6 +8564,14 @@
       }
       if (btn.id === 'btn-ana-return-vocab') { returnToVocabApp(); return; }
       if (btn.id === 'btn-ana-open-studynote') { openStudyNoteApp(); return; }
+      if (btn.id === 'btn-ana-start-verify') { openFastVocab({ mode: 'verify' }); return; }
+      if (btn.id === 'btn-gh-pull-private-idx') {
+        ghConfig.repo = document.getElementById('gh-repo')?.value.trim() || ghConfig.repo || DEFAULT_GH_REPO;
+        ghConfig.token = document.getElementById('gh-token')?.value.trim() || ghConfig.token || '';
+        saveGh();
+        pullPrivateCourseIndex({ silent: false });
+        return;
+      }
       if (btn.id === 'btn-gh-save-sync') {
         ghConfig.repo = document.getElementById('gh-repo')?.value.trim() || DEFAULT_GH_REPO;
         ghConfig.path = document.getElementById('gh-path')?.value.trim() || 'sync/study-state.json';
@@ -5959,15 +8595,31 @@
         return;
       }
       if (btn.id === 'btn-export-local') {
+        const coreExport = typeof SyncModel.exportState === 'function'
+          ? SyncModel.exportState({
+              syncVersion: 1,
+              updatedAt: Date.now(),
+              profile: state.profile,
+              vocab: state.vocab,
+              reading: state.reading,
+              listening: state.listening,
+              studyHub: state.studyHub,
+              suspectedDuplicates: Array.isArray(state.suspectedDuplicates) ? state.suspectedDuplicates : [],
+              ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}),
+            })
+          : {
+              syncVersion: 1,
+              updatedAt: Date.now(),
+              profile: state.profile,
+              vocab: state.vocab,
+              reading: state.reading,
+              listening: state.listening,
+              studyHub: state.studyHub,
+              suspectedDuplicates: Array.isArray(state.suspectedDuplicates) ? state.suspectedDuplicates : [],
+              ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}),
+            };
         const exportObj = {
-          syncVersion: 1,
-          updatedAt: Date.now(),
-          profile: state.profile,
-          vocab: state.vocab,
-          reading: state.reading,
-          listening: state.listening,
-          suspectedDuplicates: Array.isArray(state.suspectedDuplicates) ? state.suspectedDuplicates : [],
-          ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}),
+          ...coreExport,
           customPassages: state.customPassages || [],
           lastAiReport: state.lastAiReport || '',
           lastAiAt: state.lastAiAt || 0,
@@ -6038,7 +8690,16 @@
         const selTxt = (window.getSelection()?.toString() || '').trim();
         if (/\s/.test(selTxt) && selTxt.length >= 4) return;
         const p = passageById(currentPassageId);
-        openWordPop(tokEl.dataset.tok, p?.paragraphs?.[pNum - 1] || '');
+        // Extract the EXACT sentence containing the clicked token (not the whole paragraph)
+        const sentEl = e.target.closest('.sent');
+        let exactSentence = '';
+        if (sentEl) {
+          const sid = sentEl.dataset.sid || '';
+          const sents = p ? splitParagraphSentences(p, pNum - 1) : [];
+          const sObj = sents.find(s => s.sid === sid);
+          exactSentence = (sObj?.text || (sentEl.textContent || '').replace(/Q\d+/g, '')).replace(/\s+/g, ' ').trim();
+        }
+        openWordPop(tokEl.dataset.tok, exactSentence || p?.paragraphs?.[pNum - 1] || '');
       }
     } else if (view === 'studio') {
       const intSentEl = e.target.closest('.int-sent-en');
@@ -6090,6 +8751,12 @@
 
   mainEl.addEventListener('change', e => {
     if (view === 'today' && window.TodayCourseView?.handleChange(e)) return;
+    if (e.target.id === 'chk-auto-sync') {
+      devicePrefs.autoSync = Boolean(e.target.checked);
+      saveDevicePrefs();
+      toast(devicePrefs.autoSync ? '已开启本机自动静默推送' : '已切换为显式手动同步（「本机待同步」清晰可见）');
+      return;
+    }
     if (e.target.id === 'ana-track') {
       state.profile.examTrack = e.target.value;
       state.profile.examDate = SyncModel.EXAM_TRACKS[e.target.value]?.defaultDate || state.profile.examDate;
@@ -6159,11 +8826,32 @@
     if (!file) return;
     try {
       const remote = JSON.parse(await file.text());
-      const merged = SyncModel.mergeBundles({ profile: state.profile, vocab: state.vocab, reading: state.reading, listening: state.listening, suspectedDuplicates: state.suspectedDuplicates || [], ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}) }, remote);
+      const mergeFn = typeof SyncModel.mergeStates === 'function' ? SyncModel.mergeStates : SyncModel.mergeBundles;
+      const merged = mergeFn({
+        profile: state.profile,
+        vocab: state.vocab,
+        reading: state.reading,
+        listening: state.listening,
+        studyHub: state.studyHub,
+        suspectedDuplicates: state.suspectedDuplicates || [],
+        ...(state.examLiveBrief ? { examLiveBrief: state.examLiveBrief } : {}),
+      }, remote);
       state.profile = merged.profile;
-      state.vocab = Object.assign({ cards: {}, days: {}, events: [], personal: [], collectedQueue: [], earlyReviewPrefs: {} }, merged.vocab || {});
+      state.vocab = Object.assign({
+        cards: {},
+        days: {},
+        events: [],
+        personal: [],
+        collectedQueue: [],
+        earlyReviewPrefs: {},
+        senseEvidence: {},
+        verifyQueue: {},
+        microDrillEvents: [],
+        undoneEventIds: [],
+      }, merged.vocab || {});
       state.reading = Object.assign({ attempts: [], highlights: {}, paraNotes: {}, masteredMistakes: {} }, merged.reading);
       state.listening = Object.assign({ attempts: [] }, merged.listening);
+      state.studyHub = Object.assign({ taskProgress: {}, taskEvents: [], drafts: {} }, merged.studyHub || {});
       state.suspectedDuplicates = Array.isArray(merged.suspectedDuplicates) ? merged.suspectedDuplicates : [];
       state.examLiveBrief = merged.examLiveBrief || null;
       if (Array.isArray(remote.customPassages) && remote.customPassages.length) {
@@ -6186,13 +8874,31 @@
     }
   });
 
-  // Expose bridge for Listening Studio, Today Course & Interactive Lab modules
+  // Expose bridge for Listening Studio, Today Course, Adaptive Hub & Interactive Lab modules
   window.ReadingBridge = {
     state, saveState, markDirty, toast, esc, openWordPop, openVocabModal, openEssayModal,
-    addWordRecord, updateBadges, syncWithGitHub, collectedSet, buildDiagnosticPayload,
+    addWordRecord, updateBadges, syncWithGitHub, pullPrivateCourseIndex, collectedSet, buildDiagnosticPayload,
     speakWord, stopWordSpeech, buildSpeechUrls,
     openReadingDeepLink, openLab, openExternalAppUri, applyRouteFromUrl, setView,
-    setClockNowForTest: val => window.TodayCourseView?.setClockNowForTest?.(val),
+    openContextPractice, openStudyNoteDrawer, openFastVocab,
+    openRightDrawer, closeRightDrawer, toggleRightDrawer, toggleLeftRail, setRightDrawerTab,
+    refreshLeftRail, applyClosedBookLockdown,
+    setSelectedStudyNoteTask: item => { selectedStudyNoteTask = item; if (devicePrefs.rightDrawerTab === 'studynote') renderStudyNoteDrawerPanel(); },
+    getPrivateCourseIndex, getPrivateIndexMeta,
+    hasUnsyncedChanges, isSyncing: () => syncing, isSyncConfigured,
+    getDevicePrefs: () => ({ ...devicePrefs }),
+    setDevicePrefs: patch => { Object.assign(devicePrefs, patch || {}); saveDevicePrefs(); applyWorkspaceLayout({ preserveOverlay: true }); },
+    getScrollAnchor: () => ({ ...articleScrollAnchor }),
+    getScratchpadStrokeCount: () => scratchpadStrokes.length,
+    isClosedBookLocked: isClosedBookLockedNow,
+    setApiBaseForTest: url => { ghConfig.apiBase = String(url || ''); saveGh(); },
+    setClockNowForTest: val => {
+      const ms = window.TodayCourseView?.setClockNowForTest?.(val);
+      refreshLeftRail();
+      applyClosedBookLockdown();
+      if (view === 'today') render();
+      return ms;
+    },
     getNowMs: () => window.TodayCourseView?.getNowMs?.() ?? Date.now(),
     resolveToday: ymd => window.TodayCourseView?.resolveDay?.(ymd),
     deviceId: currentDeviceId,
@@ -6258,6 +8964,14 @@
     if (guideBtn) guideBtn.hidden = false;
     setView('today');
   });
+  document.getElementById('btn-phone-fastvocab')?.addEventListener('click', () => {
+    document.body.classList.remove('phone-listen-mode');
+    document.getElementById('phone-lock').hidden = true;
+    document.getElementById('app').hidden = false;
+    const guideBtn = document.getElementById('btn-phone-guide');
+    if (guideBtn) guideBtn.hidden = false;
+    openFastVocab({ mode: 'budget' });
+  });
   document.getElementById('btn-phone-reading')?.addEventListener('click', enterPhoneReadingMode);
   document.getElementById('btn-phone-listen')?.addEventListener('click', () => enterPhoneListenMode(true));
 
@@ -6270,11 +8984,14 @@
 
   updateApkDownloadUI();
   fetchApkVersionMeta();
+  initScratchpad();
+  applyWorkspaceLayout();
+  window.TodayCourseView?.startLiveClock?.();
 
-  // All screen sizes (Tablet 1280x800 + Phone 390x844) now unlock full Reading + Intensive Reading + Listening + Today Course directly
+  // All screen sizes (Tablet 1280x800 + Portrait 800x1280 + Half-Split 600x800 + Phone 390x844) unlock full Adaptive Study Hub directly
   document.getElementById('phone-lock').hidden = true;
   document.getElementById('app').hidden = false;
-  if (isPhone || window.innerWidth <= 720) {
+  if (isPhone) {
     const guideBtn = document.getElementById('btn-phone-guide');
     if (guideBtn) guideBtn.hidden = false;
   }
@@ -6288,9 +9005,9 @@
       let rememberedListen = false;
       try { rememberedListen = localStorage.getItem(PHONE_MODE_KEY) === '1'; } catch {}
       if (rememberedListen) enterPhoneListenMode(false);
-      else render();
+      else setView('today');
     } else {
-      render();
+      setView('today');
     }
   }
   runStartupSilentPull();

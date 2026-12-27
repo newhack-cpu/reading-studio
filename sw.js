@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tablet-reading-pwa-v24.3';
+const CACHE_NAME = 'tablet-reading-pwa-v25.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -17,6 +17,9 @@ const CORE_ASSETS = [
   './lib/deck.js',
   './lib/lookup-model.js',
   './lib/sync-model.js',
+  './lib/review-model.js',
+  './lib/study-hub-model.js',
+  './lib/vocab-verify-engine.js',
 ];
 
 self.addEventListener('install', event => {

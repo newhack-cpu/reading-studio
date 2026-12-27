@@ -1,14 +1,14 @@
 {
-  "versionCode": 31,
-  "versionName": "4.3.0",
+  "versionCode": 32,
+  "versionName": "4.4.0",
   "packageName": "com.darks.study.cet6cards",
-  "sizeBytes": 6707381,
-  "sha256": "b37c949db3bd54c4bc44cbf8d95bba25f6f2d4cfc53b511fca93fadebec86ecc",
+  "sizeBytes": 6822215,
+  "sha256": "333e43af79ba98bda1b26ecbeaf67d835e6c9a113283cb4ff21c211f4d3c3d35",
   "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseTag": "v4.3.0",
-  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.3.0",
-  "releaseNotes": "v4.3.0 今日课程主入口、词卡评分纠偏与多语境词义保留：82天今日课程（北京时间定位）+ 诚实四档评分文案、评前隐藏间隔、评后展示真实FSRS间隔并支持撤销 + 独立「想早点再练」偏好（零FSRS漂移）+ 多语境词义保留（5组同义辨析集群与精读台同步）+ 盲听问题标注 + sync-model.js 跨端严格一致",
-  "notes": "v4.3.0 今日课程主入口、词卡评分纠偏与多语境词义保留：82天今日课程（北京时间定位）+ 诚实四档评分文案、评前隐藏间隔、评后展示真实FSRS间隔并支持撤销 + 独立「想早点再练」偏好（零FSRS漂移）+ 多语境词义保留（5组同义辨析集群与精读台同步）+ 盲听问题标注 + sync-model.js 跨端严格一致",
-  "publishedAt": "2026-12-24T13:05:39Z"
+  "releaseTag": "v4.4.0",
+  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.0",
+  "releaseNotes": "v4.4.0 三科统一今日学习主页、20分钟词汇预算与隔日语境验证：新增全天三科时间轴与平板/手机/分屏自适应工作台 + 闭卷检测锁定保护 + 20分钟速刷词卡与微练 + 义项级隔日语境验证（零篡改 FSRS 核心参数）+ 诚实学情口径分离与全 4 份共享模型跨端严格一致",
+  "notes": "v4.4.0 三科统一今日学习主页、20分钟词汇预算与隔日语境验证：新增全天三科时间轴与平板/手机/分屏自适应工作台 + 闭卷检测锁定保护 + 20分钟速刷词卡与微练 + 义项级隔日语境验证（零篡改 FSRS 核心参数）+ 诚实学情口径分离与全 4 份共享模型跨端严格一致",
+  "publishedAt": "2026-12-27T03:30:00Z"
 }

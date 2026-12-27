@@ -14,6 +14,9 @@
   <script defer src="lib/deck.js"></script>
   <script defer src="lib/lookup-model.js"></script>
   <script defer src="lib/sync-model.js"></script>
+  <script defer src="lib/review-model.js"></script>
+  <script defer src="lib/study-hub-model.js"></script>
+  <script defer src="lib/vocab-verify-engine.js"></script>
   <script defer src="reading-bank.js"></script>
   <script defer src="kaoyan-intensive-2012-2015.js"></script>
   <script defer src="listening-bank.js"></script>
@@ -32,7 +35,10 @@
       <h1>手机也能刷真题、看逐句精读与练听力！</h1>
       <p>手机端已完整适配<strong>「阅读与逐句精读台」（2012–2015 考研英一交卷自动解锁逐句翻译、句型拆解与一键加词本）</strong>与<strong>「六级听力精听台」</strong>，生词经 GitHub 私有库同步回手机词卡。</p>
       <div style="margin:18px 0 10px">
-        <button type="button" class="solid-sm" id="btn-phone-today" style="width:100%;min-height:46px;font-size:15px">📅 手机进入「今日课程」（82 天主线 + 机制实验）</button>
+        <button type="button" class="solid-sm" id="btn-phone-today" style="width:100%;min-height:46px;font-size:15px">📅 进入「今日学习」三科时间轴</button>
+      </div>
+      <div style="margin:0 0 10px">
+        <button type="button" class="ghost-sm" id="btn-phone-fastvocab" style="width:100%;min-height:44px;font-size:14.5px">⚡ 进入「速刷词卡与隔日语境验证」</button>
       </div>
       <div style="margin:0 0 10px">
         <button type="button" class="ghost-sm" id="btn-phone-reading" style="width:100%;min-height:44px;font-size:14.5px">📖 手机进入「阅读与逐句精读台」</button>
@@ -50,12 +56,12 @@
         <button type="button" class="ghost-sm" id="btn-phone-return-vocab" style="width:100%;min-height:40px;font-size:14px">📘 一键返回「背单词 App」</button>
       </div>
       <div class="apk-dl-box lock-apk-box" id="phone-apk-card">
-        <a class="apk-dl-btn" id="btn-phone-apk-dl" href="./downloads/Exam-English-Cards-latest.apk" download="Exam-English-Cards-v4.1.1.apk" rel="noopener">📲 下载最新词卡 APK（v4.1.1 · 手机/平板直装）</a>
-        <p class="apk-dl-meta"><span class="apk-ver-pill" id="phone-apk-ver">v4.1.1 · 6.3 MB</span><span id="phone-apk-notes">v4.1.1：2023–2027 考研英一新纲热词补齐，无损新增 190 词 + 独立新纲热词书 151 词 + EPUB 5500 100% 覆盖 + 72 组近义辨析 / 155 条固定搭配，历史 FSRS 零丢失</span></p>
+        <a class="apk-dl-btn" id="btn-phone-apk-dl" href="./downloads/Exam-English-Cards-latest.apk" download="Exam-English-Cards-v4.4.0.apk" rel="noopener">📲 下载最新词卡 APK（v4.4.0 · 手机/平板直装）</a>
+        <p class="apk-dl-meta"><span class="apk-ver-pill" id="phone-apk-ver">v4.4.0 · 6.5 MB</span><span id="phone-apk-notes">v4.4.0：三科统一今日学习主页、全天时间轴与自适应工作台、闭卷锁、20分钟词汇预算速刷、义项级隔日语境验证与跨端一致同步</span></p>
       </div>
       <div class="apk-dl-box lock-apk-box studynote-box" id="phone-studynote-card">
-        <a class="apk-dl-btn studynote-btn" id="btn-phone-studynote-dl" href="./downloads/StudyNote-latest.apk" download="StudyNote-v2.0.1.apk" rel="noopener">✍️ 下载 StudyNote v2.0.1（全科考研手写本 · 5科分区 + 5套矢量模板 + 末尾加页）</a>
-        <p class="apk-dl-meta"><span class="apk-ver-pill amber-pill" id="phone-studynote-ver">v2.0.1 · 129 KB</span><span id="phone-studynote-notes">同步差集自动清退役旧卷 + AI助教跨学科隔离 + 原子并发写锁 + 书架全本/笔迹页灵活导出</span></p>
+        <a class="apk-dl-btn studynote-btn" id="btn-phone-studynote-dl" href="./downloads/StudyNote-latest.apk" download="StudyNote-v2.2.0.apk" rel="noopener">✍️ 下载 StudyNote v2.2.0（全科考研手写本 · 5科分区 + 5套矢量模板 + 末尾加页）</a>
+        <p class="apk-dl-meta"><span class="apk-ver-pill amber-pill" id="phone-studynote-ver">v2.2.0 · 305 KB</span><span id="phone-studynote-notes">v2.2.0：82 天今日课程、手写草稿增量备份与原稿坐标保护、三档数学红笔批改覆盖层与 4 级离线渐进提示</span></p>
       </div>
       <p class="lock-sub">长篇四六级与考研英一精读请用电脑或平板大屏打开本网址。</p>
     </div>
@@ -65,16 +71,19 @@
   <div id="app" class="tablet-shell">
     <header class="topbar">
       <div class="brand">
+        <button type="button" class="icon-pill rail-toggle-btn" id="btn-toggle-left-rail" aria-expanded="true" aria-controls="hub-left-rail" title="展开 / 收起今日时间轴侧栏">☰</button>
         <span class="brand-mark" aria-hidden="true">读</span>
-        <div>
-          <h1>阅读精读与模考台</h1>
-          <p id="top-sub">电脑 / 平板通用大屏版 · 与手机词卡经 GitHub 私有库互通</p>
+        <div class="brand-text">
+          <h1>三科学习主页与精读台</h1>
+          <p id="top-sub">平板 / 桌面 / 分屏自适应 · 私有同步互通</p>
         </div>
+        <button type="button" class="file-mode-pill" id="file-mode-pill" hidden title="当前以 file:// 离线单文件模式运行，点击查看与 https:// PWA 差异说明">📦 离网单文件模式</button>
       </div>
       <nav class="top-tabs" role="tablist" data-tour="nav">
-        <button type="button" class="top-tab" data-view="today" aria-selected="false">今日课程</button>
-        <button type="button" class="top-tab" data-view="library" aria-selected="true">阅读题库</button>
+        <button type="button" class="top-tab" data-view="today" aria-selected="true">今日学习</button>
+        <button type="button" class="top-tab" data-view="library" aria-selected="false">阅读题库</button>
         <button type="button" class="top-tab" data-view="studio" aria-selected="false">正在精读</button>
+        <button type="button" class="top-tab" data-view="fastvocab" aria-selected="false">⚡ 速刷词卡</button>
         <button type="button" class="top-tab" data-view="lab" aria-selected="false">机制实验</button>
         <button type="button" class="top-tab" data-view="listening" aria-selected="false">六级听力</button>
         <button type="button" class="top-tab" data-view="mistakes" aria-selected="false">错题本 <span id="mistake-badge" class="tab-badge warn-badge">0</span></button>
@@ -82,24 +91,35 @@
         <button type="button" class="top-tab" data-view="analytics" aria-selected="false">学情与同步</button>
       </nav>
       <div class="top-actions">
+        <button type="button" class="closed-book-pill" id="closed-book-pill" hidden role="status" title="闭卷锁定中（点击查看或解除）">🔒 闭卷锁定</button>
+        <button type="button" class="help-pill drawer-toggle-btn" id="btn-toggle-right-drawer" aria-expanded="false" aria-controls="hub-right-drawer" title="展开 / 收起右侧辅助抽屉（语境迁移 / 草稿板 / 词义辨析 / StudyNote 定位）">
+          <span class="help-seal green">辅</span><span>辅助抽屉</span>
+        </button>
         <button type="button" class="return-app-pill" id="btn-return-vocab" title="一键返回手机/平板词卡 App 原进度（cet6cards://open）">
           <span>📘</span><span class="ret-label">返回背单词</span>
         </button>
         <button type="button" class="help-pill studynote-pill" id="btn-open-studynote-top" title="一键打开 StudyNote 电容笔 PDF 手写本（studynote://open）">
           <span class="help-seal amber">笔</span><span>StudyNote</span>
         </button>
-        <button type="button" class="help-pill live-pill" id="btn-live-coach-top" title="一键生成考研图文实战陪练口令（造句 / 熟词僻义 / 翻译改写）">
-          <span class="help-seal purple">练</span><span>图文陪练</span>
-        </button>
-        <button type="button" class="help-pill essay-pill" id="btn-essay-top" title="写作结构参考、15 高分替换词与 30 分钟防跑题清单">
-          <span class="help-seal amber">写</span><span>写作语料</span>
-        </button>
         <button type="button" class="help-pill" id="btn-grammar-top" data-tour="grammar" title="时态语态与长难句考场 6 大坑速查">
           <span class="help-seal green">法</span><span>语法</span>
         </button>
-        <button type="button" class="help-pill" id="btn-tour" title="30 秒看懂科学刷题与精读顺序">
-          <span class="help-seal">问</span><span>怎么用</span>
-        </button>
+        <div class="tools-menu-wrap" id="top-tools-wrap">
+          <button type="button" class="help-pill live-pill" id="btn-top-tools" aria-expanded="false" aria-haspopup="menu" title="更多学习工具（图文陪练 / 写作语料 / 使用引导）">
+            <span class="help-seal purple">具</span><span>工具 ▾</span>
+          </button>
+          <div class="tools-menu-pop" id="top-tools-menu" role="menu" hidden>
+            <button type="button" class="tools-menu-item" id="btn-live-coach-top" role="menuitem">
+              <span class="help-seal purple">练</span><span>考研图文实战陪练</span>
+            </button>
+            <button type="button" class="tools-menu-item" id="btn-essay-top" role="menuitem">
+              <span class="help-seal amber">写</span><span>写作结构与替换词</span>
+            </button>
+            <button type="button" class="tools-menu-item" id="btn-tour" role="menuitem">
+              <span class="help-seal">问</span><span>30 秒使用引导</span>
+            </button>
+          </div>
+        </div>
         <button type="button" class="pill-btn" id="btn-quick-sync" data-tour="sync" title="与 GitHub 私有库双向同步">
           <span class="dot" id="sync-dot"></span><span id="sync-label">GitHub 同步</span><span class="unsynced-dot" id="sync-unsynced-dot" hidden aria-label="有未同步变更"></span>
         </button>
@@ -108,7 +128,62 @@
       </div>
     </header>
 
-    <main id="main" class="main-stage"></main>
+    <div id="hub-workspace" class="hub-workspace" data-layout-tier="wide" data-left-open="1" data-right-open="0">
+      <div id="hub-backdrop" class="hub-backdrop" hidden></div>
+
+      <!-- Left Collapsible Today Timeline Rail -->
+      <aside id="hub-left-rail" class="hub-left-rail" aria-label="今日三科时间轴">
+        <div class="rail-head">
+          <div class="rail-head-title">
+            <span class="rail-clock" id="rail-bj-clock">--:--</span>
+            <span class="rail-date-chip" id="rail-bj-date">北京时间 UTC+8</span>
+          </div>
+          <div class="rail-head-acts">
+            <button type="button" class="mini-hide" id="btn-rail-width" title="切换时间轴宽度（仅存本机）">↔</button>
+            <button type="button" class="mini-hide" id="btn-rail-close" aria-label="收起时间轴">收起 ✕</button>
+          </div>
+        </div>
+        <div id="hub-left-rail-body" class="rail-body"></div>
+      </aside>
+
+      <!-- Center Primary Workspace -->
+      <main id="main" class="main-stage"></main>
+
+      <!-- Right On-Demand Collapsible Drawer -->
+      <aside id="hub-right-drawer" class="hub-right-drawer" hidden aria-label="右侧辅助抽屉">
+        <div class="drawer-head">
+          <div class="drawer-tabs" role="tablist" aria-label="辅助抽屉页签">
+            <button type="button" class="drawer-tab active" data-drawer-tab="context" role="tab" aria-selected="true">🧠 语境迁移</button>
+            <button type="button" class="drawer-tab" data-drawer-tab="scratchpad" role="tab" aria-selected="false">✏️ 草稿板</button>
+            <button type="button" class="drawer-tab" data-drawer-tab="nuance" role="tab" aria-selected="false">🔍 辨析</button>
+            <button type="button" class="drawer-tab" data-drawer-tab="studynote" role="tab" aria-selected="false">✍️ 定位</button>
+          </div>
+          <button type="button" class="mini-hide" id="btn-drawer-close" aria-label="收起抽屉">✕</button>
+        </div>
+        <div id="hub-drawer-body" class="drawer-body">
+          <div id="drawer-panel-context" class="drawer-panel" data-panel="context"></div>
+          <div id="drawer-panel-scratchpad" class="drawer-panel" data-panel="scratchpad" hidden>
+            <div class="spad-toolbar">
+              <div class="spad-tools">
+                <button type="button" class="ghost-sm active" data-spad-tool="pen">🖊 钢笔</button>
+                <button type="button" class="ghost-sm" data-spad-tool="marker">🖍 荧光笔</button>
+                <button type="button" class="ghost-sm" data-spad-tool="eraser">🩹 橡皮</button>
+              </div>
+              <div class="spad-tools">
+                <button type="button" class="ghost-sm" id="btn-spad-undo">↶ 撤销</button>
+                <button type="button" class="ghost-sm" id="btn-spad-clear">🗑 清空</button>
+              </div>
+            </div>
+            <div class="spad-canvas-wrap" id="spad-canvas-wrap">
+              <canvas id="spad-canvas" class="spad-canvas" aria-label="手写草稿演草板"></canvas>
+            </div>
+            <p class="spad-hint" id="spad-status">支持触控笔 / 手指 / 鼠标演草 · 旋转屏幕与分屏自动保留笔迹（仅存本机）</p>
+          </div>
+          <div id="drawer-panel-nuance" class="drawer-panel" data-panel="nuance" hidden></div>
+          <div id="drawer-panel-studynote" class="drawer-panel" data-panel="studynote" hidden></div>
+        </div>
+      </aside>
+    </div>
   </div>
 
   <!-- Word Lookup Popover (docked bottom-left so it NEVER covers right-side questions; click outside or Esc to hide) -->
@@ -128,7 +203,8 @@
     <div id="pop-body" class="pop-body"></div>
     <div class="pop-foot">
       <button type="button" class="solid-sm" id="pop-collect">+ 加入生词队列</button>
-      <button type="button" class="ghost-sm" id="pop-writing">★ 标为写作语料</button>
+      <button type="button" class="ghost-sm" id="pop-context-practice">🧠 语境迁移</button>
+      <button type="button" class="ghost-sm" id="pop-writing">★ 写作语料</button>
     </div>
   </div>
 
@@ -139,6 +215,7 @@
       <select id="sel-ev-q" class="sel-ev-select" aria-label="选择绑定题号"></select>
       <button type="button" class="sel-btn primary" id="sel-add-evidence">📌 标为证据</button>
     </span>
+    <button type="button" class="sel-btn context-btn" id="sel-context-practice">🧠 语境迁移题</button>
     <button type="button" class="sel-btn primary" id="sel-add-phrase">+ 收为短语/笔记</button>
     <button type="button" class="sel-btn" id="sel-add-writing">★ 写作语料</button>
     <button type="button" class="sel-close" id="sel-close" aria-label="关闭">✕</button>
