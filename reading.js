@@ -16,13 +16,13 @@
   const DEFAULT_PRIVATE_INDEX_PATH = 'studynote/course-index-v2.json';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
   const DEFAULT_APK_META = {
-    versionCode: 32,
-    versionName: '4.4.0',
-    notes: 'v4.4.0 三科统一今日学习主页、20分钟词汇预算与隔日语境验证：新增全天三科时间轴与平板/手机/分屏自适应工作台 + 闭卷检测锁定保护 + 20分钟速刷词卡与微练 + 义项级隔日语境验证（零篡改 FSRS 核心参数）+ 诚实学情口径分离与全 4 份共享模型跨端严格一致',
-    downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk`,
+    versionCode: 33,
+    versionName: '4.4.1',
+    notes: 'v4.4.1 修复多义词语境与判分，新增 48 组共 144 条例句。缺少新句时保留普通复习，微练只选薄弱词。早词预算随剩余时间缩短。',
+    downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk?v=33`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: '333e43af79ba98bda1b26ecbeaf67d835e6c9a113283cb4ff21c211f4d3c3d35',
-    sizeBytes: 6822215,
+    sha256: '167101e578a4b98a06500e1f9ebd00b9fb892605d280fd23b228fc259667b1a7',
+    sizeBytes: 6834503,
   };
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
@@ -46,7 +46,7 @@
     if (isFileProtocol()) {
       return apkMeta.downloadUrl || DEFAULT_APK_META.downloadUrl;
     }
-    return './downloads/Exam-English-Cards-latest.apk';
+    return './downloads/Exam-English-Cards-latest.apk?v=33';
   }
 
   function getApkDownloadFilename() {
@@ -5074,7 +5074,7 @@
     }
     const vve = window.VocabVerifyEngine;
     if (vve?.buildVerificationCohort) {
-      const cohort = vve.buildVerificationCohort({
+      const cohort = vve.buildVerificationCohort({ requireTransfer: true,
         cards: state.vocab.cards,
         events: state.vocab.events,
         senseEvidence: state.vocab.senseEvidence,
@@ -5666,7 +5666,7 @@
       </div>
       <div style="font-size:14px;font-weight:700;color:var(--green)">当前专注义项：${esc(prompt.postReveal.meaningZh || '（见例句语境）')}</div>
       ${prompt.postReveal.collocation ? `<div style="font-size:13px"><strong>必背搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : ''}
-      ${prompt.preReveal.sentenceEn ? `<div class="ctx-sentence-box" lang="en">${esc(prompt.preReveal.sentenceEn)}</div>` : ''}
+      ${prompt.preReveal.transferNote ? `<p class="note">${esc(prompt.preReveal.transferNote)}</p>` : ''}${prompt.preReveal.sentenceEn ? `<div class="ctx-sentence-box" lang="en">${esc(prompt.preReveal.sentenceEn)}</div>` : ''}
       ${prompt.postReveal.sentenceExplain ? `<div style="font-size:12.5px;color:var(--text)"><strong>辨析线索：</strong>${esc(prompt.postReveal.sentenceExplain)}</div>` : ''}
       ${prompt.postReveal.otherSensesCollapsed?.length ? `<details>
         <summary>折叠的其他义项（${prompt.postReveal.otherSensesCollapsed.length} 项 · 避免一次记忆干扰）</summary>
@@ -5752,7 +5752,7 @@
 
   function formatFastVocabRemainingMs(nowMs = Date.now()) {
     if (!fvState.budgetStartedAt) return `${String(fvState.budgetMinutes).padStart(2, '0')}:00`;
-    const totalMs = fvState.budgetMinutes * 60_000;
+    const totalMs = (fvState.session?.budgetSec ?? fvState.budgetMinutes * 60) * 1000;
     const remMs = Math.max(0, totalMs - Math.max(0, nowMs - fvState.budgetStartedAt));
     const sec = Math.ceil(remMs / 1000);
     const mm = Math.floor(sec / 60);
@@ -5778,7 +5778,7 @@
       const el = document.getElementById('fv-budget-clock');
       const now = window.TodayCourseView?.getNowMs?.() ?? Date.now();
       if (el) el.textContent = formatFastVocabRemainingMs(now);
-      if (fvState.budgetStartedAt > 0 && (now - fvState.budgetStartedAt) >= fvState.budgetMinutes * 60_000) {
+      if (fvState.budgetStartedAt > 0 && (now - fvState.budgetStartedAt) >= (fvState.session?.budgetSec ?? fvState.budgetMinutes * 60) * 1000) {
         if (window.VocabVerifyEngine && fvState.session) {
           fvState.wrapUpInfo = window.VocabVerifyEngine.wrapUpAtBudgetLimit(fvState.session, fvState.completedSlotIds);
           stopFastVocabTimer();
@@ -5818,7 +5818,7 @@
     const vve = window.VocabVerifyEngine;
     if (!vve) return;
     const now = window.TodayCourseView?.getNowMs?.() ?? Date.now();
-    const cohort = vve.buildVerificationCohort({
+    const cohort = vve.buildVerificationCohort({ requireTransfer: true,
       cards: state.vocab.cards,
       events: state.vocab.events,
       senseEvidence: state.vocab.senseEvidence,
@@ -5831,7 +5831,15 @@
     fvState.verifyCohort = cohort;
 
     if (forceRebuild || !fvState.session) {
+      const hub = window.StudyHubModel;
+      const today = hub?.getBeijingClock(now).ymd;
+      const timeline = window.TodayCourseView?.buildTimeline?.(today);
+      const cap = hub?.vocabWindow(timeline, now, devicePrefs.vocabBudgetMinutes) || { minutes: fvState.budgetMinutes };
+      fvState.budgetMinutes = cap.minutes;
+      fvState.mergedResponse = null;
       fvState.session = vve.planBudgetedSession({
+        maxSeconds: cap.seconds,
+        eligibleVerifyKeys: new Set(cohort.items.map(x => x.queueKey)),
         budgetMinutes: fvState.budgetMinutes,
         queue: buildFastVocabQueueInput(),
         verifyQueue: state.vocab.verifyQueue,
@@ -5880,6 +5888,33 @@
     const cardId = String(slot.wordId);
     const wObj = resolveDeckWordObj(cardId);
     const wordText = wObj?.word || (cardId.startsWith('w:') ? cardId.slice(2) : cardId);
+    // Standalone probes never score a review or shift the FSRS due date.
+    if (slot.slotType === 'verify_only') {
+      const stage = slot.verifyStage || 'day1';
+      const prompt = vve.getSingleSensePrompt(wObj || wordText, slot.senseId, stage, {wordLookup: id => resolveDeckWordObj(id)});
+      const responseText = fvState.mergedResponse || '';
+      const gradeResult = vve.gradeOptionlessResponse(prompt, responseText);
+      const delta = vve.recordVerificationAttempt(state.vocab, {
+        eventId: 'sv:probe:' + fvState.session.sessionId + ':' + slot.slotId,
+        queueKey: slot.verifyQueueKey, wordId: cardId, word: wordText, stage,
+        senseId: prompt.senseId, pos: prompt.pos, meaningZh: prompt.postReveal.meaningZh,
+        outcome: gradeResult.outcome, sawAnswerFirst: !responseText, responseText,
+        sentenceId: prompt.sentenceId, device: currentDeviceId(), at: nowMs,
+      });
+      if (delta.applied) {
+        state.vocab.verifyQueue = delta.verifyQueue;
+        state.vocab.senseEvidence = delta.senseEvidence;
+        saveState();
+        markDirty('fastvocab-verify');
+      }
+      fvState.completedSlotIds.push(slot.slotId);
+      fvState.slotPos++;
+      fvState.lastAction = fvState.lastRatedSummary = fvState.mergedResponse = null;
+      fvState.revealed = false;
+      toast(gradeResult.label + ' · 不改变复习间隔');
+      renderKeepScroll();
+      return;
+    }
     const prevCard = state.vocab.cards[cardId] ? JSON.parse(JSON.stringify(state.vocab.cards[cardId])) : null;
     const fsrsOrd = rules?.day
       ? rules.day(nowMs)
@@ -5946,16 +5981,16 @@
     // If this slot merges an overdue review with隔日验证 (review_with_verify), also clear verifyQueue with ZERO double FSRS!
     let mergedVerifyNote = '';
     if (slot.slotType === 'review_with_verify' && slot.senseId) {
-      const inlineResp = document.getElementById('fv-merged-verify-input')?.value?.trim() || '';
+      const inlineResp = fvState.mergedResponse || '';
       const prompt = vve.getSingleSensePrompt(wObj || wordText, slot.senseId, slot.verifyStage || 'day1', { wordLookup: id => resolveDeckWordObj(id) });
       const graded = inlineResp
         ? vve.gradeOptionlessResponse(prompt, inlineResp)
-        : { outcome: g >= 2 ? 'firstTryHit' : 'firstTryMiss', label: g >= 2 ? '合并验证想对' : '合并验证失误' };
+        : { outcome: 'untested', label: '未独立作答' };
       const vRes = vve.recordVerificationAttempt(
         { senseEvidence: state.vocab.senseEvidence, verifyQueue: state.vocab.verifyQueue },
         {
           eventId: `sv:merged:${evId}`,
-          queueKey: slot.queueKey,
+          queueKey: slot.verifyQueueKey,
           wordId: cardId,
           word: wordText,
           senseId: prompt.senseId,
@@ -5963,7 +5998,7 @@
           meaningZh: prompt.postReveal.meaningZh,
           stage: slot.verifyStage || 'day1',
           outcome: graded.outcome,
-          sawAnswerFirst: false,
+          sawAnswerFirst: !inlineResp,
           responseText: inlineResp,
           sentenceId: prompt.sentenceId,
           device: dev,
@@ -5973,10 +6008,11 @@
       if (vRes.applied) {
         state.vocab.senseEvidence = vRes.senseEvidence;
         state.vocab.verifyQueue = vRes.verifyQueue;
-        mergedVerifyNote = ' · 已同步完成合并隔日验证';
+        mergedVerifyNote = ' · ' + graded.label;
       }
     }
 
+    fvState.mergedResponse = null;
     fvState.completedSlotIds.push(slot.slotId);
     fvState.lastAction = {
       evId: ev.id,
@@ -5997,7 +6033,7 @@
     fvState.slotPos = Math.min(fvState.session.slots.length, fvState.slotPos + 1);
     fvState.revealed = false;
 
-    if (fvState.budgetStartedAt > 0 && (nowMs - fvState.budgetStartedAt) >= fvState.budgetMinutes * 60_000) {
+    if (fvState.budgetStartedAt > 0 && (nowMs - fvState.budgetStartedAt) >= (fvState.session?.budgetSec ?? fvState.budgetMinutes * 60) * 1000) {
       fvState.wrapUpInfo = vve.wrapUpAtBudgetLimit(fvState.session, fvState.completedSlotIds);
       stopFastVocabTimer();
     }
@@ -6131,9 +6167,9 @@
               <button type="button" class="ghost-sm ${earlyOn ? 'active' : ''}" data-fv-early="${esc(slot.wordId)}" data-fv-early-w="${esc(prompt.word)}">${earlyOn ? '★ 已标想早点再练' : '☆ 想早点再练'}</button>
             </div>
           </div>
-          ${prompt.preReveal.sentenceEn ? `<div class="ctx-sentence-box" lang="en">${esc(prompt.preReveal.sentenceEn)}</div>` : ''}
-          ${slot.slotType === 'review_with_verify' && !fvState.revealed ? `<div class="field-row">
-            <label for="fv-merged-verify-input">📌 本卡合并隔日验证（选填，不看选项先回忆本句目标义）</label>
+          ${prompt.preReveal.transferNote ? `<p class="note">${esc(prompt.preReveal.transferNote)}</p>` : ''}${prompt.preReveal.sentenceEn ? `<div class="ctx-sentence-box" lang="en">${esc(prompt.preReveal.sentenceEn)}</div>` : ''}
+          ${(slot.slotType === 'review_with_verify' || slot.slotType === 'verify_only') && !fvState.revealed ? `<div class="field-row">
+            <label for="fv-merged-verify-input">揭晓前写下词义，留空记为未测</label>
             <input id="fv-merged-verify-input" class="ctx-input" placeholder="先写下或默想本句中的中文词义…">
           </div>` : ''}
           ${!fvState.revealed
@@ -6148,7 +6184,7 @@
                  ${prompt.postReveal.otherSensesCollapsed?.length ? `<details><summary>展开其他义项（${prompt.postReveal.otherSensesCollapsed.length} 项已折叠）</summary><div style="margin-top:6px;display:grid;gap:4px">${prompt.postReveal.otherSensesCollapsed.map(s => `<div><b>${esc(s.pos)}</b> ${esc(s.meaningZh)}</div>`).join('')}</div></details>` : ''}
                </div>
                <div class="fv-grade-grid">
-                 ${[1, 2, 3, 4].map(g => `<button type="button" class="fv-grade-btn g${g}" data-fv-grade="${g}"><b>${g} · ${esc(vve.GRADES_V2[g].short)}</b><small>${esc(vve.GRADES_V2[g].label)}</small></button>`).join('')}
+                 ${slot.slotType === 'verify_only' ? '<button type="button" class="solid-sm" data-fv-grade="1">记录复测并继续</button>' : [1, 2, 3, 4].map(g => `<button type="button" class="fv-grade-btn g${g}" data-fv-grade="${g}"><b>${g} · ${esc(vve.GRADES_V2[g].short)}</b><small>${esc(vve.GRADES_V2[g].label)}</small></button>`).join('')}
                </div>
                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
                  <span style="font-size:12px;color:var(--muted)">评前隐藏间隔，评后按真实 FSRS 调度；担心遗忘请点上方「☆ 想早点再练」。</span>
@@ -6284,7 +6320,7 @@
       microDrillEvents: state.vocab.microDrillEvents || [],
       windowLabel: '全部记录',
     });
-    const cohort = vve.buildVerificationCohort({
+    const cohort = vve.buildVerificationCohort({ requireTransfer: true,
       cards: state.vocab.cards,
       events: state.vocab.events,
       senseEvidence: state.vocab.senseEvidence,
@@ -8194,7 +8230,10 @@
       if (btn.dataset.fvRebuild) { ensureFastVocabSession(true); render(); return; }
       if (btn.dataset.fvSpeak) { speakWord(btn.dataset.fvSpeak, 'en-US'); return; }
       if (btn.dataset.fvEarly) { toggleFastVocabEarlyPref(btn.dataset.fvEarly, btn.dataset.fvEarlyW || ''); return; }
-      if (btn.id === 'btn-fv-reveal') { fvState.revealed = true; renderKeepScroll(); return; }
+      if (btn.id === 'btn-fv-reveal') {
+        if (fvState.revealed) return;
+        fvState.mergedResponse = document.getElementById('fv-merged-verify-input')?.value.trim() || '';
+        fvState.revealed = true; renderKeepScroll(); return; }
       if (btn.dataset.fvGrade) { rateFastVocabCard(Number(btn.dataset.fvGrade)); return; }
       if (btn.id === 'btn-fv-undo') { undoLastFastVocabAction(); return; }
       if (btn.id === 'btn-fv-wrapup') {
@@ -8287,7 +8326,9 @@
         const vve = window.VocabVerifyEngine;
         if (vve) {
           const cohortIds = (fvState.verifyCohort?.items || []).map(x => ({ wordId: x.wordId, senseId: x.senseId }));
-          const stuckIds = cohortIds.length ? cohortIds : vve.listSenseBankWords().slice(0, 5).map(w => `w:${w}`);
+          const stuckIds = cohortIds.concat(Object.entries(state.vocab.cards || {})
+            .filter(([, card]) => card?.phase === 'retry' || card?.grade === 1 || card?.grade === 2)
+            .map(([wordId]) => wordId).filter(id => !cohortIds.some(c => String(c.wordId) === id)));
           fvState.drillSession = vve.createMicroDrillSession({
             drillType: fvState.drillType,
             stuckWordIds: stuckIds,
@@ -8297,6 +8338,10 @@
             maxMinutes: 5,
             nowMs: window.TodayCourseView?.getNowMs?.() ?? Date.now(),
           });
+          if (!fvState.drillSession?.items?.length) {
+            fvState.drillSession = null;
+            toast('暂无可用的薄弱词新句，先按原计划复习。');
+          }
           fvState.drillLastOutcome = null;
           saveLocalSessions();
           render();

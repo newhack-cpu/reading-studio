@@ -1,14 +1,14 @@
 {
-  "versionCode": 32,
-  "versionName": "4.4.0",
+  "versionCode": 33,
+  "versionName": "4.4.1",
   "packageName": "com.darks.study.cet6cards",
-  "sizeBytes": 6822215,
-  "sha256": "333e43af79ba98bda1b26ecbeaf67d835e6c9a113283cb4ff21c211f4d3c3d35",
-  "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk",
+  "sizeBytes": 6834503,
+  "sha256": "167101e578a4b98a06500e1f9ebd00b9fb892605d280fd23b228fc259667b1a7",
+  "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk?v=33",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseTag": "v4.4.0",
-  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.0",
-  "releaseNotes": "v4.4.0 三科统一今日学习主页、20分钟词汇预算与隔日语境验证：新增全天三科时间轴与平板/手机/分屏自适应工作台 + 闭卷检测锁定保护 + 20分钟速刷词卡与微练 + 义项级隔日语境验证（零篡改 FSRS 核心参数）+ 诚实学情口径分离与全 4 份共享模型跨端严格一致",
-  "notes": "v4.4.0 三科统一今日学习主页、20分钟词汇预算与隔日语境验证：新增全天三科时间轴与平板/手机/分屏自适应工作台 + 闭卷检测锁定保护 + 20分钟速刷词卡与微练 + 义项级隔日语境验证（零篡改 FSRS 核心参数）+ 诚实学情口径分离与全 4 份共享模型跨端严格一致",
-  "publishedAt": "2026-12-27T03:30:00Z"
+  "releaseTag": "v4.4.1",
+  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.1",
+  "releaseNotes": "v4.4.1 修复多义词语境与判分，新增 48 组共 144 条例句。缺少新句时保留普通复习，微练只选薄弱词。早词预算随剩余时间缩短。",
+  "notes": "v4.4.1 修复多义词语境与判分，新增 48 组共 144 条例句。缺少新句时保留普通复习，微练只选薄弱词。早词预算随剩余时间缩短。",
+  "publishedAt": "2026-12-27T07:57:07Z"
 }

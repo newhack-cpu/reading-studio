@@ -780,9 +780,9 @@
         ${closedLocked ? `<button type="button" class="danger-sm" id="tc-hero-exit-closed" data-tc-exit-closed="${esc(activeCbTask?.taskId || '1')}">🔓 提前交卷 / 解除闭卷锁定</button>` : ''}
       </div>
     </section>
-    ${dayRulesList.length ? `<details class="tc-rules-card" id="tc-day-rules-card" open>
+    ${dayRulesList.length ? `<details class="tc-rules-card" id="tc-day-rules-card">
       <summary><span>📌 今日执行规则与顺延提示（${dayRulesList.length} 条）</span><span style="font-size:11.5px;color:var(--muted)">点击折叠/展开</span></summary>
-      <ul class="tc-rules-list">${dayRulesList.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+      ${day?.specialNote && !tl.isRestDay && !dayRulesList.includes(day.specialNote) ? `<p class="tc-special-inline">${esc(day.specialNote)}</p>` : ''}<ul class="tc-rules-list">${dayRulesList.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
     </details>` : ''}`;
 
     let mainBodyHtml = '';
@@ -846,7 +846,7 @@
           <div class="tc-hero-title-group">
             <h2 class="tc-date-heading">${esc(formatZhDate(tl.requestedYmd))}</h2>
             ${day?.coreGoal ? `<p class="tc-core-goal">${esc(day.coreGoal)}</p>` : ''}
-            ${day?.specialNote && !tl.isRestDay ? `<p class="tc-special-inline">📌 ${esc(day.specialNote)}</p>` : ''}
+            ${day?.specialNote && !tl.isRestDay && !dayRulesList.length ? `<p class="tc-special-inline">📌 ${esc(day.specialNote)}</p>` : ''}
           </div>
           <div class="tc-nav-box">
             <div class="tc-nav-row">
