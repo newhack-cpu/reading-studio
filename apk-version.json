@@ -1,14 +1,14 @@
 {
-  "versionCode": 33,
-  "versionName": "4.4.1",
+  "versionCode": 36,
+  "versionName": "4.4.4",
   "packageName": "com.darks.study.cet6cards",
-  "sizeBytes": 6834503,
-  "sha256": "167101e578a4b98a06500e1f9ebd00b9fb892605d280fd23b228fc259667b1a7",
-  "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk?v=33",
+  "sizeBytes": 7518669,
+  "sha256": "70dc953516e646aaa7930d6468c9ec3b339ebb89784e2345a3a72832a7a342c4",
+  "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk?v=36",
   "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseTag": "v4.4.1",
-  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.1",
-  "releaseNotes": "v4.4.1 修复多义词语境与判分，新增 48 组共 144 条例句。缺少新句时保留普通复习，微练只选薄弱词。早词预算随剩余时间缩短。",
-  "notes": "v4.4.1 修复多义词语境与判分，新增 48 组共 144 条例句。缺少新句时保留普通复习，微练只选薄弱词。早词预算随剩余时间缩短。",
-  "publishedAt": "2026-12-27T07:57:07Z"
+  "releaseTag": "v4.4.4",
+  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.4",
+  "releaseNotes": "v4.4.4 新增 15 / 30 分钟晨读、同义换句和遮提示复述，支持中途继续。请同步私人课表获取每天的安排。",
+  "notes": "v4.4.4 新增 15 / 30 分钟晨读、同义换句和遮提示复述，支持中途继续。请同步私人课表获取每天的安排。",
+  "publishedAt": "2026-12-27T13:37:10Z"
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tablet-reading-pwa-v25.1';
+const CACHE_NAME = 'tablet-reading-pwa-v25.4';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -15,11 +15,13 @@ const CORE_ASSETS = [
   './manifest.webmanifest',
   './lib/favicon.svg',
   './lib/deck.js',
+  './lib/kaoyan-new-syllabus.js',
+  './lib/kaoyan-contexts.js',
   './lib/lookup-model.js',
   './lib/sync-model.js',
   './lib/review-model.js',
   './lib/study-hub-model.js',
-  './lib/vocab-verify-engine.js',
+  './lib/vocab-verify-engine.js', './lib/morning.js',
 ];
 
 self.addEventListener('install', event => {

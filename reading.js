@@ -16,13 +16,13 @@
   const DEFAULT_PRIVATE_INDEX_PATH = 'studynote/course-index-v2.json';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
   const DEFAULT_APK_META = {
-    versionCode: 33,
-    versionName: '4.4.1',
-    notes: 'v4.4.1 修复多义词语境与判分，新增 48 组共 144 条例句。缺少新句时保留普通复习，微练只选薄弱词。早词预算随剩余时间缩短。',
-    downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk?v=33`,
+    versionCode: 36,
+    versionName: '4.4.4',
+    notes: 'v4.4.4 新增 15 / 30 分钟晨读、同义换句和遮提示复述，支持中途继续。请同步私人课表获取每天的安排。',
+    downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk?v=36`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: '167101e578a4b98a06500e1f9ebd00b9fb892605d280fd23b228fc259667b1a7',
-    sizeBytes: 6834503,
+    sha256: '70dc953516e646aaa7930d6468c9ec3b339ebb89784e2345a3a72832a7a342c4',
+    sizeBytes: 7518669,
   };
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
@@ -46,7 +46,7 @@
     if (isFileProtocol()) {
       return apkMeta.downloadUrl || DEFAULT_APK_META.downloadUrl;
     }
-    return './downloads/Exam-English-Cards-latest.apk?v=33';
+    return './downloads/Exam-English-Cards-latest.apk?v=36';
   }
 
   function getApkDownloadFilename() {
@@ -2307,9 +2307,12 @@
       body.push('<div class="pop-gloss">词库暂无释义，加入队列后可在「生词队列」页补充释义。</div>');
     }
 
-    const exList = (entry.examples || []).filter(e => e.en).slice(0, 1).concat((entry.aiExamples || []).slice(0, 1));
-    for (const ex of exList.slice(0, 1)) {
-      body.push(`<div class="pop-ex">${esc(ex.en)}<small>${esc(ex.zh || '')}</small></div>`);
+    const focus = window.VocabVerifyEngine?.focusExample?.(entry);
+    if (focus) {
+      body.push(`<div class="pop-ex"><strong>考研例句 · ${esc(focus.meaning)}</strong><br>${esc(focus.en)}<small>${esc(focus.zh)}</small></div>`);
+    } else {
+      const ex = (entry.examples || []).find(e => e.en && e.meaning);
+      if (ex) body.push(`<div class="pop-ex">${esc(ex.meaning)} · ${esc(ex.en)}<small>${esc(ex.zh || '')}</small></div>`);
     }
 
     const card = state.vocab.cards?.[String(entry.id)];
@@ -8920,6 +8923,39 @@
   });
 
   // Expose bridge for Listening Studio, Today Course, Adaptive Hub & Interactive Lab modules
+  let morningJournal=null;
+  function morningSnapshot(){
+    const v=state.vocab,r=window.ReviewRules,now=Date.now(),ids=new Set(window.studyDeck.collections.kaoyan.map(String));
+    const today=(v.events||[]).filter(e=>e.day===r.day(now));
+    const q=r.queue(v.cards||{},ids,[],today,{...r.defaults,...(v.settings||{})},now);
+    return Morning.data(v.cards||{},v.events||[],[...q.retry,...q.selected].map(x=>x.id),v.verifyQueue);
+  }
+  function morningRate(id,g){
+    const v=state.vocab,prev=v.cards?.[id],now=Date.now();
+    if(!prev||prev.phase==='queued'||prev.due>now||![1,2,3,4].includes(g)||!morningSnapshot().due.includes(id))return null;
+    const evId='mr:'+id+':'+now+':'+Math.random().toString(36).slice(2,9);
+    const r=window.ReviewRules.score(prev,g,now,id,{device:currentDeviceId(),eventId:evId,book:state.profile.examTrack||'kaoyan1',mode:'card_flip_recall'});
+    const backup=JSON.stringify(v);
+    v.cards[id]={...r.card,updatedAt:now};v.events.push(r.event);applyVocabDayDelta(r.dayOrdinal,r.dayDelta,1);
+    if(!saveState()){state.vocab=JSON.parse(backup);return null}
+    morningJournal={id,evId,prev,r,now};
+    if(typeof fvState!=='undefined'&&fvState){fvState.session=null;fvState.lastAction=null}
+    markDirty('morning');return evId;
+  }
+  function morningUndo(ev){
+    const a=morningJournal,v=state.vocab;
+    if(!a||ev!==a.evId||v.cards?.[a.id]?.updatedAt!==a.now||!v.events.some(e=>e.id===ev))return false;
+    const backup=JSON.stringify(v);
+    v.cards[a.id]=a.prev;v.events=v.events.filter(e=>e.id!==ev);
+    v.undoneEventIds=[...new Set([...(v.undoneEventIds||[]),ev])].slice(-500);
+    v.undoMeta||={};v.undoMeta[ev]={eventId:ev,wordId:a.id,eventAt:a.now,undoneAt:Date.now()};
+    applyVocabDayDelta(a.r.dayOrdinal,a.r.dayDelta,-1);
+    if(!saveState()){state.vocab=JSON.parse(backup);return false}
+    morningJournal=null;markDirty('morning-undo');return true;
+  }
+  window.Morning?.bind({hub:()=>state.studyHub,device:currentDeviceId,snapshot:morningSnapshot,rate:morningRate,undo:morningUndo,
+    save:()=>{const ok=saveState();if(ok)markDirty('morning-draft');return ok},refresh:()=>renderKeepScroll()});
+
   window.ReadingBridge = {
     state, saveState, markDirty, toast, esc, openWordPop, openVocabModal, openEssayModal,
     addWordRecord, updateBadges, syncWithGitHub, pullPrivateCourseIndex, collectedSet, buildDiagnosticPayload,

@@ -130,6 +130,10 @@
   function getActiveCourseIndexInfo() {
     const sm = getSyncModel();
     const priv = root.ReadingBridge?.getPrivateCourseIndex?.() || null;
+    if(root.WinterPrivateIndex&&root.Morning){
+      const picked=root.Morning.prefer(priv?.index||null,sm);
+      if(picked?.valid)return {index:picked,rawMeta:{visibility:'private',offlineCached:true,planVersion:picked.planVersion}};
+    }
     if (priv && priv.index) {
       const validated = sm?.validateCourseIndex
         ? sm.validateCourseIndex(priv.index)
@@ -454,7 +458,7 @@
 
     const dateRowHtml = `<div class="rail-date-row">
       <button type="button" class="ghost-sm" data-tc-date="${esc(tl.prevDate || shiftYmd(tl.requestedYmd, -1))}" title="前一天">◀</button>
-      <input type="date" id="rail-date-picker" value="${esc(tl.requestedYmd)}" min="2026-12-20" max="2027-04-30" aria-label="侧栏切换日期">
+      <input type="date" id="rail-date-picker" value="${esc(tl.requestedYmd)}"  aria-label="侧栏切换日期">
       <button type="button" class="ghost-sm" data-tc-date="${esc(tl.nextDate || shiftYmd(tl.requestedYmd, 1))}" title="后一天">▶</button>
       ${!tl.isToday ? `<button type="button" class="solid-sm" data-tc-today="1">今</button>` : ''}
     </div>`;
@@ -516,7 +520,9 @@
 
     const actionBtns = [];
     if (!life) {
-      if (action.routeType === 'vocab_app') {
+      if(item.kind==='vocab'&&item.title.includes('晨读')&&root.Morning){
+        if(tl.isToday)actionBtns.push('<button type="button" class="solid-sm" data-mr="open">进入晨读</button>');
+      }else if (action.routeType === 'vocab_app') {
         actionBtns.push(`<button type="button" class="solid-sm" data-tc-open-fastvocab="${esc(item.taskId)}">⚡ 全屏速刷词卡（本页）</button>`);
         if (action.uri) {
           actionBtns.push(`<button type="button" class="ghost-sm" data-tc-open-uri="${esc(action.uri)}" data-tc-uri-kind="vocab">📘 跳转词卡 App</button>`);
@@ -839,6 +845,7 @@
     return `<div class="scroll-view tc-wrap" id="today-course-root" data-requested-date="${esc(tl.requestedYmd)}" data-real-today="${esc(tl.realTodayYmd)}" data-day-status="${esc(tl.status)}" data-day-type="${esc(dayType)}" data-subview="${esc(hubSubView)}">
       ${renderSyncStatusCard(tl.syncMeta, false)}
       ${previewBanner}
+      ${!closedLocked&&tl.isToday?(root.Morning?.banner(tl.day)||''):''}
       ${nowHeroHtml}
 
       <section class="tc-hero">
@@ -858,7 +865,7 @@
             <div class="tc-nav-row">
               <button type="button" class="ghost-sm" id="tc-btn-prev" data-tc-date="${esc(tl.prevDate || shiftYmd(tl.requestedYmd, -1))}">◀ 前一天</button>
               <label class="tc-picker-row">
-                <input type="date" id="today-date-picker" value="${esc(tl.requestedYmd)}" min="2026-12-20" max="2027-04-30" aria-label="选择课表日期">
+                <input type="date" id="today-date-picker" value="${esc(tl.requestedYmd)}"  aria-label="选择课表日期">
               </label>
               <button type="button" class="ghost-sm" id="tc-btn-next" data-tc-date="${esc(tl.nextDate || shiftYmd(tl.requestedYmd, 1))}">后一天 ▶</button>
             </div>
@@ -949,6 +956,7 @@
     const tl = buildTimeline();
     const item = findTaskById(taskId, tl);
     if (!item) return;
+    if(item.kind==='vocab'&&item.title.includes('晨读')&&root.Morning){if(tl.isToday)root.Morning.open();else root.ReadingBridge?.toast?.('预览日请回到今天');return}
     selectedTaskId = item.taskId;
     const action = root.StudyHubModel?.resolveTaskAction
       ? root.StudyHubModel.resolveTaskAction(item, { platform: 'tablet' })
