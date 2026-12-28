@@ -16,13 +16,13 @@
   const DEFAULT_PRIVATE_INDEX_PATH = 'studynote/course-index-v2.json';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
   const DEFAULT_APK_META = {
-    versionCode: 36,
-    versionName: '4.4.4',
-    notes: 'v4.4.4 新增 15 / 30 分钟晨读、同义换句和遮提示复述，支持中途继续。请同步私人课表获取每天的安排。',
-    downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk?v=36`,
+    versionCode: 37,
+    versionName: '4.4.5',
+    notes: 'v4.4.5 新增 96 节递进语法课，支持选课与回看。考研词卡的三种语境均补入句中用法与结构短注，每卡可展开初学细讲与迁移示例。晨读、查词和复习揭晓共用，遮句复述不改变评分。',
+    downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk?v=37`,
     fallbackUrl: APK_PAGES_BASE,
-    sha256: '70dc953516e646aaa7930d6468c9ec3b339ebb89784e2345a3a72832a7a342c4',
-    sizeBytes: 7518669,
+    sha256: 'd30fbfebd996d7970d372c365bd0f206f817dc272c4859080ee6dd9b363114b0',
+    sizeBytes: 9738836,
   };
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
@@ -46,7 +46,7 @@
     if (isFileProtocol()) {
       return apkMeta.downloadUrl || DEFAULT_APK_META.downloadUrl;
     }
-    return './downloads/Exam-English-Cards-latest.apk?v=36';
+    return './downloads/Exam-English-Cards-latest.apk?v=37';
   }
 
   function getApkDownloadFilename() {
@@ -2308,7 +2308,9 @@
     }
 
     const focus = window.VocabVerifyEngine?.focusExample?.(entry);
-    if (focus) {
+    const rich=window.EnglishLab445?.lookup(entry);
+    if(rich)body.push(rich);
+    else if (focus) {
       body.push(`<div class="pop-ex"><strong>考研例句 · ${esc(focus.meaning)}</strong><br>${esc(focus.en)}<small>${esc(focus.zh)}</small></div>`);
     } else {
       const ex = (entry.examples || []).find(e => e.en && e.meaning);
@@ -5579,7 +5581,7 @@
     const revealHtml = ctxPractice.revealed
       ? `<div class="ctx-reveal-box" id="ctx-reveal-box">
           <div><strong>目标义项（${esc(prompt.pos || '当前语境')}）：</strong>${esc(targetMeaning)}</div>
-          ${prompt.postReveal.collocation ? `<div><strong>核心搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : ''}
+          ${window.EnglishLab445?.card(wordObj,prompt) || (prompt.postReveal.collocation ? `<div><strong>核心搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : '')}
           ${prompt.postReveal.sentenceZh ? `<div><strong>句意参考：</strong>${esc(prompt.postReveal.sentenceZh)}</div>` : ''}
           ${prompt.postReveal.sentenceExplain ? `<div><strong>语境线索拆解：</strong>${esc(prompt.postReveal.sentenceExplain)}</div>` : ''}
           ${prompt.postReveal.otherSensesCollapsed?.length ? `<details>
@@ -5668,7 +5670,7 @@
         <button type="button" class="solid-sm" id="btn-nuance-to-ctx">🧠 做陌生句迁移题</button>
       </div>
       <div style="font-size:14px;font-weight:700;color:var(--green)">当前专注义项：${esc(prompt.postReveal.meaningZh || '（见例句语境）')}</div>
-      ${prompt.postReveal.collocation ? `<div style="font-size:13px"><strong>必背搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : ''}
+      ${window.EnglishLab445?.card(wordObj,prompt) || (prompt.postReveal.collocation ? `<div style="font-size:13px"><strong>必背搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : '')}
       ${prompt.preReveal.transferNote ? `<p class="note">${esc(prompt.preReveal.transferNote)}</p>` : ''}${prompt.preReveal.sentenceEn ? `<div class="ctx-sentence-box" lang="en">${esc(prompt.preReveal.sentenceEn)}</div>` : ''}
       ${prompt.postReveal.sentenceExplain ? `<div style="font-size:12.5px;color:var(--text)"><strong>辨析线索：</strong>${esc(prompt.postReveal.sentenceExplain)}</div>` : ''}
       ${prompt.postReveal.otherSensesCollapsed?.length ? `<details>
@@ -6182,7 +6184,7 @@
                </div>`
             : `<div class="ctx-reveal-box">
                  <div><strong>当前目标义项（${esc(prompt.pos || '语境')}）：</strong>${esc(prompt.postReveal.meaningZh || (wObj?.glosses?.[0] || ''))}</div>
-                 ${prompt.postReveal.collocation ? `<div><strong>搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : ''}
+                 ${window.EnglishLab445?.card(wObj,prompt) || (prompt.postReveal.collocation ? `<div><strong>搭配：</strong><span lang="en">${esc(prompt.postReveal.collocation)}</span></div>` : '')}
                  ${prompt.postReveal.sentenceZh ? `<div><strong>句意：</strong>${esc(prompt.postReveal.sentenceZh)}</div>` : ''}
                  ${prompt.postReveal.otherSensesCollapsed?.length ? `<details><summary>展开其他义项（${prompt.postReveal.otherSensesCollapsed.length} 项已折叠）</summary><div style="margin-top:6px;display:grid;gap:4px">${prompt.postReveal.otherSensesCollapsed.map(s => `<div><b>${esc(s.pos)}</b> ${esc(s.meaningZh)}</div>`).join('')}</div></details>` : ''}
                </div>
@@ -6231,7 +6233,8 @@
           </div>
           ${fvState.verifyLastResult ? `<div class="ctx-result-pill">${esc(fvState.verifyLastResult)}</div>` : ''}
           ${pendingInfo ? `<div class="ctx-reveal-box">
-              <div><strong>目标义项（${esc(prompt.pos || '语境')}）：</strong>${esc(prompt.postReveal.meaningZh || (wObj?.glosses?.[0] || ''))}</div>
+              ${window.EnglishLab445?.card(wObj,prompt)||""}
+<div><strong>目标义项（${esc(prompt.pos || '语境')}）：</strong>${esc(prompt.postReveal.meaningZh || (wObj?.glosses?.[0] || ''))}</div>
               ${prompt.postReveal.sentenceZh ? `<div><strong>句意参考：</strong>${esc(prompt.postReveal.sentenceZh)}</div>` : ''}
               ${prompt.postReveal.sentenceExplain ? `<div><strong>语境线索：</strong>${esc(prompt.postReveal.sentenceExplain)}</div>` : ''}
             </div>

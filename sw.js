@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tablet-reading-pwa-v25.4';
+const CACHE_NAME = 'tablet-reading-pwa-v25.5';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -21,19 +21,19 @@ const CORE_ASSETS = [
   './lib/sync-model.js',
   './lib/review-model.js',
   './lib/study-hub-model.js',
-  './lib/vocab-verify-engine.js', './lib/morning.js',
+  './lib/vocab-verify-engine.js', './lib/english-data.js', './lib/english-lab.js', './lib/morning.js',
 ];
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(CORE_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then(cache => cache.addAll(CORE_ASSETS.map(path => new Request(path, {cache: 'reload'})))).then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k.startsWith('tablet-reading-pwa-') && k !== CACHE_NAME).map(k => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
