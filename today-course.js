@@ -444,7 +444,7 @@
       <div class="rail-now-title">${esc(nowTitle)}</div>
       ${nowSub ? `<div class="rail-now-sub">${esc(nowSub)}</div>` : ''}
       <div class="rail-now-actions">
-        ${nn.primaryCta?.item ? `<button type="button" class="solid-sm" data-tc-launch-task="${esc(nn.primaryCta.item.taskId)}">${esc(nn.primaryCta.label)}</button>` : ''}
+        ${nn.primaryCta?.item ? `<button type="button" class="solid-sm" data-tc-launch-task="${esc(nn.primaryCta.item.taskId)}">${root.Coach20?.taught?.(nn.primaryCta.item.taskId)?'先听老师讲':esc(nn.primaryCta.label)}</button>` : ''}
         ${!(nn.closedBookActive || isClosedBookLocked()) ? '<button type="button" class="ghost-sm" data-closed-book-hide="1" data-view-jump="fastvocab">⚡ 速刷词卡</button>' : `<button type="button" class="danger-sm" data-tc-exit-closed="${esc(getActiveClosedBookTask()?.taskId || '1')}">🔓 解除闭卷锁定</button>`}
       </div>
     </section>`;
@@ -604,6 +604,7 @@
       </div>
 
       <h3 class="tc-card-title">${esc(item.title)}</h3>
+      ${root.Coach20?.taught?.(item.taskId)?`<button type="button" class="solid-sm" data-class21="${esc(item.taskId)}">老师讲解 · 从示范开始</button><details><summary>已会 · 展开原任务</summary>`:''}
 
       <div class="tc-detail-grid">
         ${srcHint ? `<div class="tc-detail-row"><b>来源定位：</b><span>${esc(srcHint)}</span></div>` : ''}
@@ -615,7 +616,7 @@
       ${locatorHtml}
 
       ${actionBtns.length ? `<div class="tc-card-actions"><div class="tc-btn-group">${actionBtns.join('')}</div></div>` : ''}
-      ${statusControlsHtml}
+      ${statusControlsHtml}${root.Coach20?.taught?.(item.taskId)?'</details>':''}
     </article>`;
   }
 
@@ -779,7 +780,7 @@
            </div>`}
 
       <div class="tc-btn-group">
-        ${nn.primaryCta?.item ? `<button type="button" class="solid-sm" id="tc-primary-cta" data-tc-launch-task="${esc(nn.primaryCta.item.taskId)}">${esc(nn.primaryCta.label)}</button>` : ''}
+        ${nn.primaryCta?.item ? `<button type="button" class="solid-sm" id="tc-primary-cta" data-tc-launch-task="${esc(nn.primaryCta.item.taskId)}">${root.Coach20?.taught?.(nn.primaryCta.item.taskId)?'先听老师讲':esc(nn.primaryCta.label)}</button>` : ''}
         ${!closedLocked ? '<button type="button" class="ghost-sm" data-closed-book-hide="1" data-view-jump="fastvocab">⚡ 全屏速刷词卡</button>' : ''}
         ${!closedLocked ? '<button type="button" class="ghost-sm" data-closed-book-hide="1" data-view-jump="library">📖 考研阅读题库</button>' : ''}
         ${!closedLocked ? '<button type="button" class="ghost-sm" data-closed-book-hide="1" data-view-jump="lab">🧪 408 / 高数机制实验</button>' : ''}

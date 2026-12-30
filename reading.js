@@ -15,10 +15,10 @@
   const DEFAULT_GH_REPO = 'newhack-cpu/study-sync';
   const DEFAULT_PRIVATE_INDEX_PATH = 'studynote/course-index-v2.json';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
-  const DEFAULT_APK_META = {"versionCode": 38, "versionName": "4.4.6", "packageName": "com.darks.study.cet6cards", "sizeBytes": 9751186, "sha256": "a15db4f2e824cdcb299a030d849a60cf8f46f8f0ee290798b3641b129124cf56", "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk?v=38", "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/", "releaseTag": "v4.4.6", "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.6", "releaseNotes": "新增带练入口、三遍阅读、错因回查和分科练习记录，补充12组英语用法辨析。", "notes": "新增带练入口、三遍阅读、错因回查和分科练习记录，补充12组英语用法辨析。", "publishedAt": "2026-12-30T04:50:15Z"};
+  const DEFAULT_APK_META = {"versionCode": 39, "versionName": "4.4.7", "packageName": "com.darks.study.cet6cards", "sizeBytes": 9755282, "sha256": "869f6e0964f066e1c024dc407593b3f073d44e9e10fea0ceef22d7d2ba08d3d4", "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk?v=39", "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/", "releaseTag": "v4.4.7", "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.7", "releaseNotes": "新增随课讲解，完整示范后可自主进入练习，支持离线回看。", "notes": "新增随课讲解，完整示范后可自主进入练习，支持离线回看。", "publishedAt": "2026-12-30T05:47:57Z"};
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
-  const DEFAULT_STUDYNOTE_META = {"versionCode": 9, "versionName": "2.2.2", "packageName": "com.darks.study.studynote", "sizeBytes": 230066, "sha256": "0bf7cb094bffa14e46fa168f8f0bafcf15d276cf1321d69a677295f6c27a5594", "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk?v=9", "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/", "releaseTag": "studynote-v2.2.2", "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/studynote-v2.2.2", "releaseNotes": "课程页支持按页打开导学、保存本机停点、切换时段与查看计划余量。", "notes": "课程页支持按页打开导学、保存本机停点、切换时段与查看计划余量。", "publishedAt": "2026-12-30T04:50:15Z"};
+  const DEFAULT_STUDYNOTE_META = {"versionCode": 10, "versionName": "2.2.3", "packageName": "com.darks.study.studynote", "sizeBytes": 234162, "sha256": "9351b22f4e610179a6512e62e80f4ca861aac1e98ff29a567ddc3ab83533f412", "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk?v=10", "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/", "releaseTag": "studynote-v2.2.3", "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/studynote-v2.2.3", "releaseNotes": "今日课程优先打开老师讲解，练习与续写按需展开。", "notes": "今日课程优先打开老师讲解，练习与续写按需展开。", "publishedAt": "2026-12-30T05:47:57Z"};
   const studyNoteMeta = Object.assign({}, DEFAULT_STUDYNOTE_META);
 
   function isFileProtocol() {
@@ -29,7 +29,7 @@
     if (isFileProtocol()) {
       return apkMeta.downloadUrl || DEFAULT_APK_META.downloadUrl;
     }
-    return './downloads/Exam-English-Cards-latest.apk?v=38';
+    return './downloads/Exam-English-Cards-latest.apk?v=39';
   }
 
   function getApkDownloadFilename() {
@@ -5708,7 +5708,7 @@
       </div>
       <div style="padding:9px 10px;border-radius:10px;background:var(--paper);border:1px solid var(--line);font-size:12.5px;line-height:1.6;color:var(--text)">
         <strong>📱 平板分屏与回跳说明：</strong><br>
-        1. 浏览器无法内嵌原生 APK，且 StudyNote v2.2.2 仅支持按日期切到「今日课程」页，不支持直跳页码。<br>
+        1. 浏览器无法内嵌原生 APK，且 StudyNote v2.2.3 仅支持按日期切到「今日课程」页，不支持直跳页码。<br>
         2. 推荐在平板使用<strong>左右分屏 / 悬浮窗</strong>：一侧保留本精读台时间轴，另一侧打开 StudyNote 手写；本页在半屏（520–767px）会自动收起双侧栏保持零溢出。<br>
         3. 写完回跳本页后，点对应任务的「已提交」显式标记进度，再点右上角「手动同步」。
       </div>
@@ -7357,7 +7357,7 @@
   function openStudyNoteApp() {
     launchAppDeepLink(
       'studynote://open',
-      '如未自动打开 StudyNote，请先安装/升级至 v2.2.2，或在「学情与同步」直接下载'
+      '如未自动打开 StudyNote，请先安装/升级至 v2.2.3，或在「学情与同步」直接下载'
     );
   }
 
