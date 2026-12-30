@@ -1,14 +1,1 @@
-{
-  "versionCode": 8,
-  "versionName": "2.2.1",
-  "packageName": "com.darks.study.studynote",
-  "sizeBytes": 230066,
-  "sha256": "1e45154551d87699353b79939d83f4a75c7f78c5118ae6e527f692582f6bc7d7",
-  "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk?v=8",
-  "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseTag": "studynote-v2.2.1",
-  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/studynote-v2.2.1",
-  "releaseNotes": "v2.2.1 支持选择电容笔或主动笔，改善短笔、换页收笔和快速翻页。私有草稿分片校验，可预览并恢复为本机副本。今日课程优先显示同步的执行表。",
-  "notes": "v2.2.1 支持选择电容笔或主动笔，改善短笔、换页收笔和快速翻页。私有草稿分片校验，可预览并恢复为本机副本。今日课程优先显示同步的执行表。",
-  "publishedAt": "2026-12-28T10:12:06Z"
-}
+{"versionCode":9,"versionName":"2.2.2","packageName":"com.darks.study.studynote","sizeBytes":230066,"sha256":"0bf7cb094bffa14e46fa168f8f0bafcf15d276cf1321d69a677295f6c27a5594","downloadUrl":"https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk?v=9","fallbackUrl":"https://newhack-cpu.github.io/reading-studio/","releaseTag":"studynote-v2.2.2","releaseUrl":"https://github.com/newhack-cpu/reading-studio/releases/tag/studynote-v2.2.2","releaseNotes":"课程页支持按页打开导学、保存本机停点、切换时段与查看计划余量。","notes":"课程页支持按页打开导学、保存本机停点、切换时段与查看计划余量。","publishedAt":"2026-12-30T04:50:15Z"}

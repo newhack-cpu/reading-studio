@@ -1,14 +1,1 @@
-{
-  "versionCode": 37,
-  "versionName": "4.4.5",
-  "packageName": "com.darks.study.cet6cards",
-  "sizeBytes": 9738836,
-  "sha256": "d30fbfebd996d7970d372c365bd0f206f817dc272c4859080ee6dd9b363114b0",
-  "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk?v=37",
-  "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/",
-  "releaseTag": "v4.4.5",
-  "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.5",
-  "releaseNotes": "v4.4.5 新增 96 节递进语法课，支持选课与回看。考研词卡的三种语境均补入句中用法与结构短注，每卡可展开初学细讲与迁移示例。晨读、查词和复习揭晓共用，遮句复述不改变评分。",
-  "notes": "v4.4.5 新增 96 节递进语法课，支持选课与回看。考研词卡的三种语境均补入句中用法与结构短注，每卡可展开初学细讲与迁移示例。晨读、查词和复习揭晓共用，遮句复述不改变评分。",
-  "publishedAt": "2026-12-28T08:13:21Z"
-}
+{"versionCode":38,"versionName":"4.4.6","packageName":"com.darks.study.cet6cards","sizeBytes":9751186,"sha256":"a15db4f2e824cdcb299a030d849a60cf8f46f8f0ee290798b3641b129124cf56","downloadUrl":"https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk?v=38","fallbackUrl":"https://newhack-cpu.github.io/reading-studio/","releaseTag":"v4.4.6","releaseUrl":"https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.6","releaseNotes":"新增带练入口、三遍阅读、错因回查和分科练习记录，补充12组英语用法辨析。","notes":"新增带练入口、三遍阅读、错因回查和分科练习记录，补充12组英语用法辨析。","publishedAt":"2026-12-30T04:50:15Z"}

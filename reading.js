@@ -15,27 +15,10 @@
   const DEFAULT_GH_REPO = 'newhack-cpu/study-sync';
   const DEFAULT_PRIVATE_INDEX_PATH = 'studynote/course-index-v2.json';
   const APK_PAGES_BASE = 'https://newhack-cpu.github.io/reading-studio/';
-  const DEFAULT_APK_META = {
-    versionCode: 37,
-    versionName: '4.4.5',
-    notes: 'v4.4.5 新增 96 节递进语法课，支持选课与回看。考研词卡的三种语境均补入句中用法与结构短注，每卡可展开初学细讲与迁移示例。晨读、查词和复习揭晓共用，遮句复述不改变评分。',
-    downloadUrl: `${APK_PAGES_BASE}downloads/Exam-English-Cards-latest.apk?v=37`,
-    fallbackUrl: APK_PAGES_BASE,
-    sha256: 'd30fbfebd996d7970d372c365bd0f206f817dc272c4859080ee6dd9b363114b0',
-    sizeBytes: 9738836,
-  };
+  const DEFAULT_APK_META = {"versionCode": 38, "versionName": "4.4.6", "packageName": "com.darks.study.cet6cards", "sizeBytes": 9751186, "sha256": "a15db4f2e824cdcb299a030d849a60cf8f46f8f0ee290798b3641b129124cf56", "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/Exam-English-Cards-latest.apk?v=38", "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/", "releaseTag": "v4.4.6", "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/v4.4.6", "releaseNotes": "新增带练入口、三遍阅读、错因回查和分科练习记录，补充12组英语用法辨析。", "notes": "新增带练入口、三遍阅读、错因回查和分科练习记录，补充12组英语用法辨析。", "publishedAt": "2026-12-30T04:50:15Z"};
   const apkMeta = Object.assign({}, DEFAULT_APK_META);
 
-  const DEFAULT_STUDYNOTE_META = {
-    versionCode: 7,
-    versionName: '2.2.0',
-    packageName: 'com.darks.study.studynote',
-    notes: 'v2.2.0 82 天今日课程、手写草稿增量备份与原稿坐标保护、三档数学红笔批改覆盖层（只看原稿/看第一处问题/展开完整讲评）与 4 级离线渐进提示',
-    downloadUrl: `${APK_PAGES_BASE}downloads/StudyNote-latest.apk`,
-    fallbackUrl: APK_PAGES_BASE,
-    sha256: '6359a4fca69ba40484bc374a530901d1dfc0dd587294dd471b44ca45b671e249',
-    sizeBytes: 311986,
-  };
+  const DEFAULT_STUDYNOTE_META = {"versionCode": 9, "versionName": "2.2.2", "packageName": "com.darks.study.studynote", "sizeBytes": 230066, "sha256": "0bf7cb094bffa14e46fa168f8f0bafcf15d276cf1321d69a677295f6c27a5594", "downloadUrl": "https://newhack-cpu.github.io/reading-studio/downloads/StudyNote-latest.apk?v=9", "fallbackUrl": "https://newhack-cpu.github.io/reading-studio/", "releaseTag": "studynote-v2.2.2", "releaseUrl": "https://github.com/newhack-cpu/reading-studio/releases/tag/studynote-v2.2.2", "releaseNotes": "课程页支持按页打开导学、保存本机停点、切换时段与查看计划余量。", "notes": "课程页支持按页打开导学、保存本机停点、切换时段与查看计划余量。", "publishedAt": "2026-12-30T04:50:15Z"};
   const studyNoteMeta = Object.assign({}, DEFAULT_STUDYNOTE_META);
 
   function isFileProtocol() {
@@ -46,7 +29,7 @@
     if (isFileProtocol()) {
       return apkMeta.downloadUrl || DEFAULT_APK_META.downloadUrl;
     }
-    return './downloads/Exam-English-Cards-latest.apk?v=37';
+    return './downloads/Exam-English-Cards-latest.apk?v=38';
   }
 
   function getApkDownloadFilename() {
@@ -5725,7 +5708,7 @@
       </div>
       <div style="padding:9px 10px;border-radius:10px;background:var(--paper);border:1px solid var(--line);font-size:12.5px;line-height:1.6;color:var(--text)">
         <strong>📱 平板分屏与回跳说明：</strong><br>
-        1. 浏览器无法内嵌原生 APK，且 StudyNote v2.2.0 仅支持按日期切到「今日课程」页，不支持直跳页码。<br>
+        1. 浏览器无法内嵌原生 APK，且 StudyNote v2.2.2 仅支持按日期切到「今日课程」页，不支持直跳页码。<br>
         2. 推荐在平板使用<strong>左右分屏 / 悬浮窗</strong>：一侧保留本精读台时间轴，另一侧打开 StudyNote 手写；本页在半屏（520–767px）会自动收起双侧栏保持零溢出。<br>
         3. 写完回跳本页后，点对应任务的「已提交」显式标记进度，再点右上角「手动同步」。
       </div>
@@ -7374,7 +7357,7 @@
   function openStudyNoteApp() {
     launchAppDeepLink(
       'studynote://open',
-      '如未自动打开 StudyNote，请先安装/升级至 v2.2.0，或在「学情与同步」直接下载'
+      '如未自动打开 StudyNote，请先安装/升级至 v2.2.2，或在「学情与同步」直接下载'
     );
   }
 
@@ -9106,4 +9089,6 @@
       }
     } catch {}
   }
+
+window.Coach20.install({locked:isClosedBookLockedNow,index:()=>privateIndexCache?.index||window.TodayCourseView?.getValidatedIndex?.(),read:()=>state.reading,save:()=>{let ok=saveState();if(ok)markDirty('coach-record');return ok},refresh:()=>renderKeepScroll(),gloss:w=>{const a=window.studyDeck.words.find(x=>x.word?.toLowerCase()===w);return a?.glosses?.join('；')||a?.examples?.[0]?.meaning||a?.cetGlosses?.[0]||''}});
 })();
